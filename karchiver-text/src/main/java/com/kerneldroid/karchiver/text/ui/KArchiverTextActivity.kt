@@ -1,0 +1,100 @@
+package com.kerneldroid.karchiver.text.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
+import com.kerneldroid.karchiver.text.api.LaunchTokenStore
+import com.kerneldroid.karchiver.text.api.PendingArchiveAuthStore
+import com.kerneldroid.karchiver.text.api.TextDocumentSource
+import com.kerneldroid.karchiver.text.api.TextSessionStore
+import com.kerneldroid.karchiver.text.theme.KArchiverTextTheme
+
+class KArchiverTextActivity : ComponentActivity() {
+
+    private var initialSessionKey: String? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val wrapped = KArchiverTextRuntime.localeContextWrapper?.invoke(newBase) ?: newBase
+        super.attachBaseContext(wrapped)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        WindowCompat.enableEdgeToEdge(window)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        super.onCreate(savedInstanceState)
+        initialSessionKey = savedInstanceState?.getString(KEY_SESSION_KEY)
+        val initialSource = resolveSource(intent, initialSessionKey)
+        val initialPassword = if (initialSource is TextDocumentSource.ArchiveEntry) {
+            PendingArchiveAuthStore.take(initialSource.sessionKey)
+        } else {
+            null
+        }
+        if (initialSource != null) {
+            initialSessionKey = initialSource.sessionKey
+        }
+        setResult(Activity.RESULT_CANCELED)
+        setContent {
+            val appearance by KArchiverTextRuntime.appearanceFlow.collectAsStateWithLifecycle()
+            KArchiverTextTheme(appearance = appearance) {
+                KArchiverTextScreen(
+                    initialSource = initialSource,
+                    initialPassword = initialPassword,
+                    onArchiveSaved = { setResult(Activity.RESULT_OK) },
+                    onExit = { finish() }
+                )
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        initialSessionKey?.let { outState.putString(KEY_SESSION_KEY, it) }
+    }
+
+    private fun resolveSource(intent: Intent?, restoredKey: String?): TextDocumentSource? {
+        if (restoredKey != null) {
+            TextSessionStore.get(restoredKey)?.source?.let { return it }
+        }
+        if (intent == null) return null
+
+        val isExternalAlias = intent.component?.className?.endsWith("ExternalTextOpenActivity") == true
+        if (!isExternalAlias) {
+            val token = intent.getStringExtra(KArchiverTextRuntime.EXTRA_LAUNCH_TOKEN)
+            LaunchTokenStore.take(token)?.let { return it }
+        }
+
+        // External VIEW/EDIT intents may only open external content:// URIs (never internal FileProvider or file://).
+        val data = intent.data ?: return null
+        if (data.scheme != "content") return null
+        val ownAuthority = "${packageName}.provider"
+        if (data.authority.equals(ownAuthority, ignoreCase = true)) return null
+
+        val name = queryDisplayName(data) ?: data.lastPathSegment ?: "document.txt"
+        val canWrite = (intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0
+        return TextDocumentSource.UriDocument(data.toString(), name, canWrite)
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private companion object {
+        const val KEY_SESSION_KEY = "kt_session_key"
+    }
+}
