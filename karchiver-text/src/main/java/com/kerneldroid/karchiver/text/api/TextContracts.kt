@@ -140,6 +140,7 @@ data class TextEditorSession(
     val lineEnding: LineEnding,
     val originalCharsetName: String = charsetName,
     val originalLineEnding: LineEnding = lineEnding,
+    val hasBom: Boolean = false,
     val cursorStart: Int = 0,
     val cursorEnd: Int = 0,
     val isEncryptedArchive: Boolean = false,
@@ -152,40 +153,82 @@ data class TextEditorSession(
             lineEnding != originalLineEnding
 }
 
+fun encodeTextWithBom(text: String, charsetName: String, hasBom: Boolean): ByteArray {
+    val charset = runCatching { java.nio.charset.Charset.forName(charsetName) }.getOrElse { Charsets.UTF_8 }
+    val body = text.toByteArray(charset)
+    val bom: ByteArray? = when {
+        charsetName.equals("UTF-16LE", ignoreCase = true) -> byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+        charsetName.equals("UTF-16BE", ignoreCase = true) -> byteArrayOf(0xFE.toByte(), 0xFF.toByte())
+        charsetName.equals("UTF-8", ignoreCase = true) && hasBom -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        else -> null
+    }
+    if (bom == null) return body
+    val out = ByteArray(bom.size + body.size)
+    System.arraycopy(bom, 0, out, 0, bom.size)
+    System.arraycopy(body, 0, out, bom.size, body.size)
+    body.fill(0)
+    return out
+}
+
 object TextSessionStore {
+    private data class PasswordEntry(val chars: CharArray, val updatedAtMs: Long)
+    private const val PASSWORD_TTL_MS = 15 * 60_000L
+
     private val sessions = ConcurrentHashMap<String, TextEditorSession>()
-    private val passwords = ConcurrentHashMap<String, CharArray>()
+    private val passwords = ConcurrentHashMap<String, PasswordEntry>()
     private val _sessionList = MutableStateFlow<List<TextEditorSession>>(emptyList())
     val sessionList: StateFlow<List<TextEditorSession>> = _sessionList.asStateFlow()
 
     fun get(key: String): TextEditorSession? = sessions[key]
 
     fun put(session: TextEditorSession) {
+        pruneExpiredPasswords()
         sessions[session.key] = session
         publish()
     }
 
-    fun hasPassword(key: String): Boolean = passwords.containsKey(key)
+    fun hasPassword(key: String): Boolean {
+        pruneExpiredPasswords()
+        return passwords.containsKey(key)
+    }
 
-    fun passwordCopy(key: String): CharArray? = passwords[key]?.copyOf()
+    fun passwordCopy(key: String): CharArray? {
+        pruneExpiredPasswords()
+        val entry = passwords[key] ?: return null
+        passwords[key] = entry.copy(updatedAtMs = System.currentTimeMillis())
+        return entry.chars.copyOf()
+    }
 
     fun setPassword(key: String, newChars: CharArray?) {
+        pruneExpiredPasswords()
         if (newChars == null) {
-            passwords.remove(key)?.fill('\u0000')
+            passwords.remove(key)?.chars?.fill('\u0000')
         } else {
             val copy = newChars.copyOf()
-            passwords.put(key, copy)?.fill('\u0000')
+            passwords.put(key, PasswordEntry(copy, System.currentTimeMillis()))?.chars?.fill('\u0000')
         }
     }
 
     fun remove(key: String) {
         sessions.remove(key)
-        passwords.remove(key)?.fill('\u0000')
+        passwords.remove(key)?.chars?.fill('\u0000')
         publish()
     }
 
     fun all(): List<TextEditorSession> =
         sessions.values.sortedByDescending { it.updatedAtMillis }
+
+    private fun pruneExpiredPasswords() {
+        val cutoff = System.currentTimeMillis() - PASSWORD_TTL_MS
+        val it = passwords.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.value.updatedAtMs < cutoff) {
+                e.value.chars.fill('\u0000')
+                it.remove()
+            }
+        }
+    }
 
     private fun publish() {
         _sessionList.value = all()

@@ -8,8 +8,10 @@ import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextEditorSession
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.api.TextSessionStore
+import com.kerneldroid.karchiver.text.api.encodeTextWithBom
 import com.kerneldroid.karchiver.text.format.JsonTools
 import com.kerneldroid.karchiver.text.format.detectTextFormat
+import com.kerneldroid.karchiver.text.format.extractBraceArg
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,5 +111,30 @@ class KArchiverTextUnitTest {
         assertTrue(JsonTools.format("{\"a\":1}").isSuccess)
         assertTrue(JsonTools.format("{\"a\":1} trailing").isFailure)
         assertTrue(JsonTools.minify("[1, 2, 3] extra").isFailure)
+    }
+
+    @Test
+    fun encodeTextWithBom_preservesBomForUtf16AndUtf8() {
+        val utf16le = encodeTextWithBom("Hi", "UTF-16LE", hasBom = false)
+        assertEquals(0xFF.toByte(), utf16le[0])
+        assertEquals(0xFE.toByte(), utf16le[1])
+
+        val utf16be = encodeTextWithBom("Hi", "UTF-16BE", hasBom = false)
+        assertEquals(0xFE.toByte(), utf16be[0])
+        assertEquals(0xFF.toByte(), utf16be[1])
+
+        val utf8Bom = encodeTextWithBom("Hi", "UTF-8", hasBom = true)
+        assertEquals(0xEF.toByte(), utf8Bom[0])
+        assertEquals(0xBB.toByte(), utf8Bom[1])
+        assertEquals(0xBF.toByte(), utf8Bom[2])
+
+        val utf8NoBom = encodeTextWithBom("Hi", "UTF-8", hasBom = false)
+        assertArrayEquals("Hi".toByteArray(Charsets.UTF_8), utf8NoBom)
+    }
+
+    @Test
+    fun extractBraceArg_stopsAtMatchingBrace() {
+        assertEquals("Intro", extractBraceArg("\\section{Intro} \\label{sec:intro}"))
+        assertEquals("Nested title", extractBraceArg("\\section{Nested \\textbf{title}} \\label{x}"))
     }
 }

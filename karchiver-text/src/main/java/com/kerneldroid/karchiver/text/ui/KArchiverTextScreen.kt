@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,7 +68,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -100,6 +98,7 @@ import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextEditorSession
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.api.TextSessionStore
+import com.kerneldroid.karchiver.text.api.encodeTextWithBom
 import com.kerneldroid.karchiver.text.format.JsonTools
 import com.kerneldroid.karchiver.text.format.SyntaxHighlightVisualTransformation
 import com.kerneldroid.karchiver.text.format.TextPreviewPane
@@ -117,6 +116,7 @@ private val WideContentMaxWidth = 840.dp
 private const val BAR_TINT_MILLIS = 600
 private const val MAX_UNDO_STEPS = 200
 private const val MAX_UNDO_DELTA_CHARS = 2_000_000
+private const val UNDO_COALESCE_WINDOW_MS = 800L
 private const val MAX_SEARCH_MATCHES = 2_000
 private const val PREFS_NAME = "karchiver_text_prefs"
 private const val PREF_LINE_NUMBERS = "show_line_numbers"
@@ -126,16 +126,6 @@ private const val PREF_MONOSPACE = "monospace"
 private const val PREF_FONT_SIZE = "font_size_sp"
 
 private enum class PendingPasswordAction { OPEN, SAVE }
-
-private data class UndoPatch(
-    val offset: Int,
-    val removed: String,
-    val added: String,
-    val selBefore: TextRange,
-    val selAfter: TextRange
-) {
-    val costChars: Int get() = removed.length + added.length
-}
 
 private fun computeUndoPatch(before: TextFieldValue, after: TextFieldValue): UndoPatch {
     val a = before.text
@@ -158,11 +148,35 @@ private fun computeUndoPatch(before: TextFieldValue, after: TextFieldValue): Und
     )
 }
 
+private fun tryCoalescePatch(prev: UndoPatch, next: UndoPatch, elapsedMs: Long): UndoPatch? {
+    if (elapsedMs > UNDO_COALESCE_WINDOW_MS) return null
+    if (prev.removed.isEmpty() && next.removed.isEmpty() && prev.added.isNotEmpty() && next.added.length == 1) {
+        val ch = next.added[0]
+        if (!ch.isWhitespace() && !prev.added.last().isWhitespace() && next.offset == prev.offset + prev.added.length) {
+            return prev.copy(
+                added = prev.added + next.added,
+                selAfter = next.selAfter
+            )
+        }
+    }
+    if (prev.added.isEmpty() && next.added.isEmpty() && prev.removed.isNotEmpty() && next.removed.length == 1) {
+        val ch = next.removed[0]
+        if (!ch.isWhitespace() && !prev.removed.first().isWhitespace() && next.offset + next.removed.length == prev.offset) {
+            return prev.copy(
+                offset = next.offset,
+                removed = next.removed + prev.removed,
+                selAfter = next.selAfter
+            )
+        }
+    }
+    return null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KArchiverTextScreen(
     initialSource: TextDocumentSource?,
-    initialPassword: CharArray? = null,
+    viewModel: KArchiverTextViewModel = remember { KArchiverTextViewModel() },
     onArchiveSaved: () -> Unit = {},
     onExit: () -> Unit
 ) {
@@ -185,6 +199,7 @@ fun KArchiverTextScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
 
     var pendingPasswordAction by remember { mutableStateOf<Pair<TextDocumentSource, PendingPasswordAction>?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
     var pendingCloseAfterSave by remember { mutableStateOf(false) }
     val passwordState = rememberTextFieldState()
 
@@ -194,21 +209,14 @@ fun KArchiverTextScreen(
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var pendingOverwrite by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    var previewMode by remember { mutableStateOf(false) }
-    var showSearchBar by remember { mutableStateOf(false) }
-    var showReplaceRow by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var replaceQuery by remember { mutableStateOf("") }
-    var searchCaseSensitive by remember { mutableStateOf(false) }
-
     var showLineNumbers by remember { mutableStateOf(prefs.getBoolean(PREF_LINE_NUMBERS, true)) }
     var wordWrap by remember { mutableStateOf(prefs.getBoolean(PREF_WORD_WRAP, true)) }
     var showSymbolBar by remember { mutableStateOf(prefs.getBoolean(PREF_SYMBOL_BAR, true)) }
     var monospace by remember { mutableStateOf(prefs.getBoolean(PREF_MONOSPACE, true)) }
     var fontSizeSp by remember { mutableFloatStateOf(prefs.getFloat(PREF_FONT_SIZE, 14f).coerceIn(11f, 22f)) }
 
-    val undoStack = remember(activeSessionKey) { mutableStateListOf<UndoPatch>() }
-    val redoStack = remember(activeSessionKey) { mutableStateListOf<UndoPatch>() }
+    val undoStack = viewModel.undoStack
+    val redoStack = viewModel.redoStack
     val editorVScroll = rememberScrollState()
     val editorHScroll = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -241,7 +249,12 @@ fun KArchiverTextScreen(
         }
     }
 
-    fun openSource(source: TextDocumentSource, passwordChars: CharArray? = null, forceReload: Boolean = false) {
+    fun openSource(
+        source: TextDocumentSource,
+        passwordChars: CharArray? = null,
+        forceReload: Boolean = false,
+        fromPasswordPrompt: Boolean = false
+    ) {
         if (source is TextDocumentSource.Scratch) {
             passwordChars?.fill('\u0000')
             val existing = TextSessionStore.get(source.sessionKey)
@@ -264,7 +277,6 @@ fun KArchiverTextScreen(
                     session.cursorEnd.coerceIn(0, session.text.length)
                 )
             )
-            previewMode = false
             loading = false
             loadError = null
             return
@@ -285,11 +297,13 @@ fun KArchiverTextScreen(
                 val existing = TextSessionStore.get(source.sessionKey)
                 if (!forceReload && existing != null) {
                     val diskMod = b.getSourceModifiedMillis(source)
-                    val isFresh = existing.isDirty || (diskMod > 0L && diskMod == existing.sourceModifiedMillis)
+                    val isFresh = existing.isDirty ||
+                        (if (diskMod > 0L) diskMod == existing.sourceModifiedMillis else viewModel.sessionLoadedInVm)
                     if (isFresh) {
                         if (passwordChars != null) {
                             TextSessionStore.setPassword(existing.key, passwordChars)
                         }
+                        viewModel.sessionLoadedInVm = true
                         activeSessionKey = existing.key
                         currentSession = existing
                         fieldValue = TextFieldValue(
@@ -299,7 +313,6 @@ fun KArchiverTextScreen(
                                 existing.cursorEnd.coerceIn(0, existing.text.length)
                             )
                         )
-                        previewMode = false
                         loading = false
                         loadError = null
                         return@launch
@@ -328,20 +341,30 @@ fun KArchiverTextScreen(
                         originalText = normalized,
                         charsetName = doc.charsetName,
                         lineEnding = doc.lineEnding,
+                        hasBom = doc.bomLength > 0 && doc.charsetName.equals("UTF-8", ignoreCase = true),
                         isEncryptedArchive = (doc.source as? TextDocumentSource.ArchiveEntry)?.isEncrypted == true ||
                             passwordChars != null,
                         sourceModifiedMillis = doc.lastModifiedMillis
                     )
                     TextSessionStore.put(session)
+                    viewModel.sessionLoadedInVm = true
                     activeSessionKey = session.key
                     currentSession = session
                     fieldValue = TextFieldValue(normalized)
-                    previewMode = false
+                    passwordError = null
+                    undoStack.clear()
+                    redoStack.clear()
+                    viewModel.previewMode = false
                 }.onFailure { err ->
                     val msg = err.message.orEmpty()
                     if (msg.contains("password", ignoreCase = true) ||
                         msg.contains("encrypted", ignoreCase = true)
                     ) {
+                        passwordError = if (fromPasswordPrompt || msg.contains("incorrect", ignoreCase = true) || msg.contains("wrong", ignoreCase = true)) {
+                            resources.getString(R.string.kt_password_incorrect)
+                        } else {
+                            null
+                        }
                         pendingPasswordAction = source to PendingPasswordAction.OPEN
                     } else {
                         loadError = msg.ifBlank { "Error" }
@@ -355,10 +378,10 @@ fun KArchiverTextScreen(
 
     LaunchedEffect(initialSource) {
         if (initialSource == null) {
-            initialPassword?.fill('\u0000')
+            viewModel.consumeInitialPassword()?.fill('\u0000')
             onExit()
         } else {
-            openSource(initialSource, initialPassword)
+            openSource(initialSource, viewModel.consumeInitialPassword())
         }
     }
 
@@ -374,8 +397,19 @@ fun KArchiverTextScreen(
     }
 
     fun pushUndoPatch(before: TextFieldValue, after: TextFieldValue) {
+        val now = System.currentTimeMillis()
         val patch = computeUndoPatch(before, after)
-        undoStack.add(patch)
+        val merged = if (undoStack.isNotEmpty()) {
+            tryCoalescePatch(undoStack.last(), patch, now - viewModel.lastUndoEditMillis)
+        } else {
+            null
+        }
+        if (merged != null) {
+            undoStack[undoStack.lastIndex] = merged
+        } else {
+            undoStack.add(patch)
+        }
+        viewModel.lastUndoEditMillis = now
         var totalChars = undoStack.sumOf { it.costChars }
         while (undoStack.size > MAX_UNDO_STEPS || (undoStack.size > 1 && totalChars > MAX_UNDO_DELTA_CHARS)) {
             val removed = undoStack.removeAt(0)
@@ -418,6 +452,7 @@ fun KArchiverTextScreen(
             patch.selBefore.end.coerceIn(0, nextText.length)
         )
         updateSessionText(TextFieldValue(nextText, safeSel), recordUndo = false)
+        scrollToOffset(safeSel.start)
     }
 
     fun performRedo() {
@@ -433,9 +468,10 @@ fun KArchiverTextScreen(
             patch.selAfter.end.coerceIn(0, nextText.length)
         )
         updateSessionText(TextFieldValue(nextText, safeSel), recordUndo = false)
+        scrollToOffset(safeSel.start)
     }
 
-    fun performSave(closeAfter: Boolean = false) {
+    fun performSave(closeAfter: Boolean = false, fromPasswordPrompt: Boolean = false) {
         val s = currentSession ?: return
         val b = backend ?: return
         if (s.accessMode.isReadOnly) return
@@ -450,8 +486,7 @@ fun KArchiverTextScreen(
             } else {
                 s.text
             }
-            val charset = runCatching { Charset.forName(s.charsetName) }.getOrElse { Charsets.UTF_8 }
-            val bytes = outText.toByteArray(charset)
+            val bytes = encodeTextWithBom(outText, s.charsetName, s.hasBom)
             val pw = TextSessionStore.passwordCopy(s.key)
             val res = try {
                 b.saveDocument(s.source, bytes, pw)
@@ -466,12 +501,14 @@ fun KArchiverTextScreen(
                     originalText = s.text,
                     originalCharsetName = s.charsetName,
                     originalLineEnding = s.lineEnding,
+                    hasBom = s.hasBom,
                     accessMode = newMode,
                     sourceModifiedMillis = newModMillis,
                     updatedAtMillis = System.currentTimeMillis()
                 )
                 TextSessionStore.put(updated)
                 currentSession = updated
+                passwordError = null
                 if (s.source is TextDocumentSource.ArchiveEntry) {
                     onArchiveSaved()
                 }
@@ -486,6 +523,11 @@ fun KArchiverTextScreen(
                     msg.contains("encrypted", ignoreCase = true)
                 ) {
                     pendingCloseAfterSave = closeAfter
+                    passwordError = if (fromPasswordPrompt || msg.contains("incorrect", ignoreCase = true) || msg.contains("wrong", ignoreCase = true)) {
+                        resources.getString(R.string.kt_password_incorrect)
+                    } else {
+                        null
+                    }
                     pendingPasswordAction = s.source to PendingPasswordAction.SAVE
                 } else {
                     snackbar.showSnackbar(resources.getString(R.string.kt_save_failed, msg.ifBlank { "Error" }))
@@ -500,8 +542,7 @@ fun KArchiverTextScreen(
         saving = true
         scope.launch {
             val outText = if (s.lineEnding == LineEnding.CRLF) s.text.replace("\n", "\r\n") else s.text
-            val charset = runCatching { Charset.forName(s.charsetName) }.getOrElse { Charsets.UTF_8 }
-            val bytes = outText.toByteArray(charset)
+            val bytes = encodeTextWithBom(outText, s.charsetName, s.hasBom)
             val res = try {
                 b.saveAsLocal(fileName, bytes, dirPath, overwrite = overwrite)
             } finally {
@@ -517,12 +558,14 @@ fun KArchiverTextScreen(
                     originalText = s.text,
                     originalCharsetName = s.charsetName,
                     originalLineEnding = s.lineEnding,
+                    hasBom = s.hasBom,
                     format = detectTextFormat(local.displayName),
                     isEncryptedArchive = false,
                     sourceModifiedMillis = modMillis
                 )
                 TextSessionStore.remove(s.key)
                 TextSessionStore.put(updated)
+                viewModel.resolvedSource = local
                 activeSessionKey = updated.key
                 currentSession = updated
                 snackbar.showSnackbar(resources.getString(R.string.kt_saved))
@@ -536,13 +579,13 @@ fun KArchiverTextScreen(
         if (saving) return
         val s = currentSession
         when {
-            showSearchBar -> {
-                showSearchBar = false
-                showReplaceRow = false
+            viewModel.showSearchBar -> {
+                viewModel.showSearchBar = false
+                viewModel.showReplaceRow = false
             }
-            previewMode -> previewMode = false
+            viewModel.previewMode -> viewModel.previewMode = false
             s == null -> onExit()
-            s.isDirty -> showUnsavedDialog = true
+            s.isDirty && !s.accessMode.isReadOnly -> showUnsavedDialog = true
             else -> {
                 TextSessionStore.remove(s.key)
                 activeSessionKey = null
@@ -558,22 +601,24 @@ fun KArchiverTextScreen(
     val searchMatches by produceState(
         initialValue = emptyList<IntRange>(),
         fieldValue.text,
-        searchQuery,
-        searchCaseSensitive,
-        showSearchBar
+        viewModel.searchQuery,
+        viewModel.searchCaseSensitive,
+        viewModel.showSearchBar
     ) {
-        value = if (!showSearchBar || searchQuery.isEmpty()) {
+        val q = viewModel.searchQuery
+        val caseSensitive = viewModel.searchCaseSensitive
+        value = if (!viewModel.showSearchBar || q.isEmpty()) {
             emptyList()
         } else {
             withContext(Dispatchers.Default) {
                 val text = fieldValue.text
                 val list = ArrayList<IntRange>()
                 var idx = 0
-                val step = searchQuery.length.coerceAtLeast(1)
-                while (idx <= text.length - searchQuery.length && list.size < MAX_SEARCH_MATCHES) {
-                    val found = text.indexOf(searchQuery, idx, ignoreCase = !searchCaseSensitive)
+                val step = q.length.coerceAtLeast(1)
+                while (idx <= text.length - q.length && list.size < MAX_SEARCH_MATCHES) {
+                    val found = text.indexOf(q, idx, ignoreCase = !caseSensitive)
                     if (found < 0) break
-                    list.add(found until (found + searchQuery.length))
+                    list.add(found until (found + q.length))
                     idx = found + step
                 }
                 list
@@ -665,7 +710,7 @@ fun KArchiverTextScreen(
                     }
 
                     if (session != null) {
-                        if (!previewMode && !session.accessMode.isReadOnly && !showSymbolBar) {
+                        if (!viewModel.previewMode && !session.accessMode.isReadOnly && !showSymbolBar) {
                             IconButton(
                                 onClick = ::performUndo,
                                 enabled = undoStack.isNotEmpty()
@@ -686,20 +731,20 @@ fun KArchiverTextScreen(
                             }
                         }
                         if (session.format.supportsPreview) {
-                            IconButton(onClick = { previewMode = !previewMode }) {
+                            IconButton(onClick = { viewModel.previewMode = !viewModel.previewMode }) {
                                 Icon(
-                                    imageVector = if (previewMode) KtIcons.Edit else KtIcons.Visibility,
+                                    imageVector = if (viewModel.previewMode) KtIcons.Edit else KtIcons.Visibility,
                                     contentDescription = stringResource(
-                                        if (previewMode) R.string.kt_edit else R.string.kt_preview
+                                        if (viewModel.previewMode) R.string.kt_edit else R.string.kt_preview
                                     )
                                 )
                             }
                         }
-                        if (!previewMode) {
+                        if (!viewModel.previewMode) {
                             IconButton(
                                 onClick = {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) showReplaceRow = false
+                                    viewModel.showSearchBar = !viewModel.showSearchBar
+                                    if (!viewModel.showSearchBar) viewModel.showReplaceRow = false
                                 }
                             ) {
                                 Icon(KtIcons.Search, contentDescription = stringResource(R.string.kt_search))
@@ -724,28 +769,28 @@ fun KArchiverTextScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = session != null && showSearchBar && !previewMode,
+                    visible = session != null && viewModel.showSearchBar && !viewModel.previewMode,
                     enter = expandVertically(tween(150)) + fadeIn(tween(120)),
                     exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
                 ) {
                     FindReplaceBar(
-                        query = searchQuery,
+                        query = viewModel.searchQuery,
                         onQueryChange = { q ->
-                            searchQuery = q
+                            viewModel.searchQuery = q
                             if (q.isNotEmpty()) {
-                                val idx = fieldValue.text.indexOf(q, 0, ignoreCase = !searchCaseSensitive)
+                                val idx = fieldValue.text.indexOf(q, 0, ignoreCase = !viewModel.searchCaseSensitive)
                                 if (idx >= 0) {
                                     fieldValue = fieldValue.copy(selection = TextRange(idx, idx + q.length))
                                     scrollToOffset(idx)
                                 }
                             }
                         },
-                        replaceQuery = replaceQuery,
-                        onReplaceChange = { replaceQuery = it },
-                        caseSensitive = searchCaseSensitive,
-                        onToggleCase = { searchCaseSensitive = !searchCaseSensitive },
-                        showReplace = showReplaceRow && session?.accessMode?.isReadOnly != true,
-                        onToggleReplace = { showReplaceRow = !showReplaceRow },
+                        replaceQuery = viewModel.replaceQuery,
+                        onReplaceChange = { viewModel.replaceQuery = it },
+                        caseSensitive = viewModel.searchCaseSensitive,
+                        onToggleCase = { viewModel.searchCaseSensitive = !viewModel.searchCaseSensitive },
+                        showReplace = viewModel.showReplaceRow && session?.accessMode?.isReadOnly != true,
+                        onToggleReplace = { viewModel.showReplaceRow = !viewModel.showReplaceRow },
                         matchCount = searchMatches.size,
                         currentMatchIndex = currentMatchIdx,
                         onFindPrev = {
@@ -757,24 +802,26 @@ fun KArchiverTextScreen(
                             jumpToMatch(next)
                         },
                         onReplaceOne = {
-                            if (searchQuery.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
+                            val q = viewModel.searchQuery
+                            val rep = viewModel.replaceQuery
+                            if (q.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
                                 val selStart = fieldValue.selection.min
                                 val selEnd = fieldValue.selection.max
                                 val selected = fieldValue.text.substring(selStart, selEnd)
-                                if (selected.equals(searchQuery, ignoreCase = !searchCaseSensitive)) {
-                                    val nextText = fieldValue.text.replaceRange(selStart, selEnd, replaceQuery)
-                                    val afterOffset = selStart + replaceQuery.length
+                                if (selected.equals(q, ignoreCase = !viewModel.searchCaseSensitive)) {
+                                    val nextText = fieldValue.text.replaceRange(selStart, selEnd, rep)
+                                    val afterOffset = selStart + rep.length
                                     val nextMatch = nextText.indexOf(
-                                        searchQuery,
+                                        q,
                                         afterOffset,
-                                        ignoreCase = !searchCaseSensitive
+                                        ignoreCase = !viewModel.searchCaseSensitive
                                     ).takeIf { it >= 0 } ?: nextText.indexOf(
-                                        searchQuery,
+                                        q,
                                         0,
-                                        ignoreCase = !searchCaseSensitive
+                                        ignoreCase = !viewModel.searchCaseSensitive
                                     )
                                     val nextRange = if (nextMatch >= 0) {
-                                        TextRange(nextMatch, nextMatch + searchQuery.length)
+                                        TextRange(nextMatch, nextMatch + q.length)
                                     } else {
                                         TextRange(afterOffset)
                                     }
@@ -788,11 +835,13 @@ fun KArchiverTextScreen(
                             }
                         },
                         onReplaceAll = {
-                            if (searchQuery.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
+                            val q = viewModel.searchQuery
+                            val rep = viewModel.replaceQuery
+                            if (q.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
                                 val nextText = fieldValue.text.replace(
-                                    searchQuery,
-                                    replaceQuery,
-                                    ignoreCase = !searchCaseSensitive
+                                    q,
+                                    rep,
+                                    ignoreCase = !viewModel.searchCaseSensitive
                                 )
                                 if (nextText != fieldValue.text) {
                                     updateSessionText(TextFieldValue(nextText, TextRange(0)))
@@ -800,8 +849,8 @@ fun KArchiverTextScreen(
                             }
                         },
                         onClose = {
-                            showSearchBar = false
-                            showReplaceRow = false
+                            viewModel.showSearchBar = false
+                            viewModel.showReplaceRow = false
                         },
                         readOnly = session?.accessMode?.isReadOnly == true
                     )
@@ -900,7 +949,7 @@ fun KArchiverTextScreen(
                                 session == null -> {
                                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                                 }
-                                previewMode -> {
+                                viewModel.previewMode -> {
                                     TextPreviewPane(
                                         text = fieldValue.text,
                                         format = session.format,
@@ -931,8 +980,8 @@ fun KArchiverTextScreen(
                                         wordWrap = wordWrap,
                                         monospace = monospace,
                                         fontSizeSp = fontSizeSp,
-                                        searchQuery = if (showSearchBar) searchQuery else "",
-                                        searchCaseSensitive = searchCaseSensitive,
+                                        searchQuery = if (viewModel.showSearchBar) viewModel.searchQuery else "",
+                                        searchCaseSensitive = viewModel.searchCaseSensitive,
                                         vScroll = editorVScroll,
                                         hScroll = editorHScroll,
                                         textLayoutResult = textLayoutResult,
@@ -942,7 +991,7 @@ fun KArchiverTextScreen(
                             }
                         }
 
-                        if (session != null && !previewMode && !session.accessMode.isReadOnly && showSymbolBar) {
+                        if (session != null && !viewModel.previewMode && !session.accessMode.isReadOnly && showSymbolBar) {
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
                             Surface(
                                 color = colors.surfaceContainerLow,
@@ -1019,6 +1068,7 @@ fun KArchiverTextScreen(
         AlertDialog(
             onDismissRequest = {
                 pendingPasswordAction = null
+                passwordError = null
                 passwordState.edit { replace(0, length, "") }
                 if (session == null) onExit()
             },
@@ -1028,6 +1078,8 @@ fun KArchiverTextScreen(
                 OutlinedSecureTextField(
                     state = passwordState,
                     label = { Text(stringResource(R.string.kt_password_hint)) },
+                    isError = passwordError != null,
+                    supportingText = passwordError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -1038,12 +1090,13 @@ fun KArchiverTextScreen(
                         val chars = CharArray(seq.length) { i -> seq[i] }
                         passwordState.edit { replace(0, length, "") }
                         pendingPasswordAction = null
+                        passwordError = null
                         when (action) {
-                            PendingPasswordAction.OPEN -> openSource(target, chars, forceReload = true)
+                            PendingPasswordAction.OPEN -> openSource(target, chars, forceReload = true, fromPasswordPrompt = true)
                             PendingPasswordAction.SAVE -> {
                                 TextSessionStore.setPassword(target.sessionKey, chars)
                                 chars.fill('\u0000')
-                                performSave(closeAfter = pendingCloseAfterSave)
+                                performSave(closeAfter = pendingCloseAfterSave, fromPasswordPrompt = true)
                             }
                         }
                     }
@@ -1056,6 +1109,7 @@ fun KArchiverTextScreen(
                     onClick = {
                         passwordState.edit { replace(0, length, "") }
                         pendingPasswordAction = null
+                        passwordError = null
                         if (session == null) onExit()
                     }
                 ) {
@@ -1094,12 +1148,9 @@ fun KArchiverTextScreen(
                         Text(stringResource(R.string.kt_discard))
                     }
                     TextButton(
-                        onClick = {
-                            showUnsavedDialog = false
-                            onExit()
-                        }
+                        onClick = { showUnsavedDialog = false }
                     ) {
-                        Text(stringResource(R.string.kt_keep_session))
+                        Text(stringResource(R.string.kt_cancel))
                     }
                 }
             }
@@ -1196,8 +1247,8 @@ fun KArchiverTextScreen(
                                     val updated = session.copy(format = fmt)
                                     TextSessionStore.put(updated)
                                     currentSession = updated
-                                    if (!fmt.supportsPreview && previewMode) {
-                                        previewMode = false
+                                    if (!fmt.supportsPreview && viewModel.previewMode) {
+                                        viewModel.previewMode = false
                                     }
                                 },
                                 label = { Text(fmt.label) }
@@ -1310,9 +1361,12 @@ fun KArchiverTextScreen(
                                                     originalText = reDecoded,
                                                     charsetName = cs,
                                                     originalCharsetName = cs,
+                                                    hasBom = doc.bomLength > 0 && cs.equals(doc.charsetName, ignoreCase = true),
                                                     cursorStart = 0,
                                                     cursorEnd = 0
                                                 )
+                                                undoStack.clear()
+                                                redoStack.clear()
                                                 TextSessionStore.put(updated)
                                                 currentSession = updated
                                                 fieldValue = TextFieldValue(reDecoded)
@@ -1320,7 +1374,7 @@ fun KArchiverTextScreen(
                                                 snackbar.showSnackbar(err.message ?: "Error")
                                             }
                                         }
-                                    } else {
+                                    } else if (!session.accessMode.isReadOnly) {
                                         val updated = session.copy(charsetName = cs)
                                         TextSessionStore.put(updated)
                                         currentSession = updated
@@ -1340,10 +1394,13 @@ fun KArchiverTextScreen(
                         LineEnding.entries.forEach { le ->
                             FilterChip(
                                 selected = session.lineEnding == le,
+                                enabled = !session.accessMode.isReadOnly,
                                 onClick = {
-                                    val updated = session.copy(lineEnding = le)
-                                    TextSessionStore.put(updated)
-                                    currentSession = updated
+                                    if (!session.accessMode.isReadOnly) {
+                                        val updated = session.copy(lineEnding = le)
+                                        TextSessionStore.put(updated)
+                                        currentSession = updated
+                                    }
                                 },
                                 label = { Text(le.label) }
                             )

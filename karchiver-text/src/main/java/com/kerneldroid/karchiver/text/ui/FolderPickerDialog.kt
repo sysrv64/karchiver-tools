@@ -74,17 +74,29 @@ fun KArchiverFolderPickerDialog(
         }
     }
 
+    val requireFileName = initialFileName != null && fileNameLabel != null
+    val trimmedName = fileName.trim()
+    val isFileNameValid = !requireFileName || (
+        trimmedName.isNotEmpty() &&
+            trimmedName != "." &&
+            trimmedName != ".." &&
+            trimmedName.indexOf('/') < 0 &&
+            trimmedName.indexOf('\\') < 0 &&
+            trimmedName.indexOf('\u0000') < 0
+        )
+
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(KtIcons.FolderOpen, contentDescription = null) },
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {
-                if (initialFileName != null && fileNameLabel != null) {
+                if (requireFileName) {
                     OutlinedTextField(
                         value = fileName,
                         onValueChange = { fileName = it },
-                        label = { Text(fileNameLabel) },
+                        label = { Text(fileNameLabel.orEmpty()) },
+                        isError = !isFileNameValid,
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -154,9 +166,10 @@ fun KArchiverFolderPickerDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val cleanName = fileName.trim().ifEmpty { "untitled.txt" }
+                    val cleanName = if (requireFileName) trimmedName else fileName.trim()
                     onPick(currentPath, cleanName)
-                }
+                },
+                enabled = !isLoading && isFileNameValid
             ) {
                 Text(confirmLabel)
             }

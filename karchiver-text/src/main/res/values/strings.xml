@@ -38,12 +38,12 @@
     <string name="kt_stats">Document info</string>
     <string name="kt_stats_summary">%1$d lines · %2$d words · %3$d chars</string>
     <string name="kt_unsaved_title">Unsaved changes</string>
-    <string name="kt_unsaved_message">Keep this editing session in memory, save changes, or discard them?</string>
-    <string name="kt_keep_session">Keep in memory</string>
+    <string name="kt_unsaved_message">Save changes before closing, or discard them?</string>
     <string name="kt_discard">Discard</string>
     <string name="kt_cancel">Cancel</string>
     <string name="kt_password_title">Archive password</string>
     <string name="kt_password_hint">Password</string>
+    <string name="kt_password_incorrect">Incorrect password</string>
     <string name="kt_unlock">Unlock</string>
     <string name="kt_copy">Copy</string>
     <string name="kt_copied">Copied</string>

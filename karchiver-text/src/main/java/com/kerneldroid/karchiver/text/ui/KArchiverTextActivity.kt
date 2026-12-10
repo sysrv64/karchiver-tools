@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
 import com.kerneldroid.karchiver.text.api.LaunchTokenStore
@@ -22,6 +23,7 @@ import com.kerneldroid.karchiver.text.theme.KArchiverTextTheme
 class KArchiverTextActivity : ComponentActivity() {
 
     private var initialSessionKey: String? = null
+    private var viewModelRef: KArchiverTextViewModel? = null
 
     override fun attachBaseContext(newBase: Context) {
         val wrapped = KArchiverTextRuntime.localeContextWrapper?.invoke(newBase) ?: newBase
@@ -34,24 +36,35 @@ class KArchiverTextActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+
+        val viewModel = ViewModelProvider(this)[KArchiverTextViewModel::class.java]
+        viewModelRef = viewModel
         initialSessionKey = savedInstanceState?.getString(KEY_SESSION_KEY)
-        val initialSource = resolveSource(intent, initialSessionKey)
-        val initialPassword = if (initialSource is TextDocumentSource.ArchiveEntry) {
-            PendingArchiveAuthStore.take(initialSource.sessionKey)
-        } else {
-            null
+            ?: viewModel.resolvedSource?.sessionKey
+
+        if (viewModel.resolvedSource == null) {
+            val resolved = resolveSource(intent, initialSessionKey)
+            viewModel.resolvedSource = resolved
+            if (resolved is TextDocumentSource.ArchiveEntry) {
+                viewModel.setInitialPassword(PendingArchiveAuthStore.take(resolved.sessionKey))
+            }
         }
+
+        val initialSource = viewModel.resolvedSource
         if (initialSource != null) {
             initialSessionKey = initialSource.sessionKey
         }
-        setResult(Activity.RESULT_CANCELED)
+        setResult(if (viewModel.archiveSaved) Activity.RESULT_OK else Activity.RESULT_CANCELED)
         setContent {
             val appearance by KArchiverTextRuntime.appearanceFlow.collectAsStateWithLifecycle()
             KArchiverTextTheme(appearance = appearance) {
                 KArchiverTextScreen(
                     initialSource = initialSource,
-                    initialPassword = initialPassword,
-                    onArchiveSaved = { setResult(Activity.RESULT_OK) },
+                    viewModel = viewModel,
+                    onArchiveSaved = {
+                        viewModel.archiveSaved = true
+                        setResult(Activity.RESULT_OK)
+                    },
                     onExit = { finish() }
                 )
             }
@@ -60,7 +73,8 @@ class KArchiverTextActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        initialSessionKey?.let { outState.putString(KEY_SESSION_KEY, it) }
+        val keyToSave = viewModelRef?.resolvedSource?.sessionKey ?: initialSessionKey
+        keyToSave?.let { outState.putString(KEY_SESSION_KEY, it) }
     }
 
     private fun resolveSource(intent: Intent?, restoredKey: String?): TextDocumentSource? {

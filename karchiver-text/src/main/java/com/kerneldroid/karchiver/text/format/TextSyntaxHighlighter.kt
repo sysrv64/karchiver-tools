@@ -93,10 +93,10 @@ class SyntaxHighlightVisualTransformation(
         if (raw == cachedRaw && cachedResult != null) {
             return cachedResult!!
         }
-        val highlighted = when {
-            raw.length <= HIGHLIGHT_CHAR_LIMIT -> highlightText(raw, format, colors, searchQuery, searchCaseSensitive)
-            searchQuery.isNotEmpty() -> highlightText(raw, TextFormat.PLAIN, colors, searchQuery, searchCaseSensitive)
-            else -> text
+        val highlighted = if (raw.length <= HIGHLIGHT_CHAR_LIMIT) {
+            highlightText(raw, format, colors, searchQuery, searchCaseSensitive)
+        } else {
+            text
         }
         return TransformedText(highlighted, OffsetMapping.Identity).also {
             cachedRaw = raw
@@ -152,42 +152,66 @@ private val MD_LINK_RE = Regex("\\[[^\\]\\n]+]\\([^)\\n]+\\)")
 private val MD_QUOTE_RE = Regex("^>.*$", RegexOption.MULTILINE)
 
 private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
-    MD_HEADING_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
-    }
-    MD_QUOTE_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
-    }
-    MD_BOLD_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
-    }
-    MD_ITALIC_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
-    }
-    MD_LINK_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)
-    }
-    MD_INLINE_CODE_RE.findAll(raw).forEach { m ->
-        b.addStyle(
-            SpanStyle(
-                color = colors.secondary,
-                background = colors.surfaceContainerHighest,
-                fontFamily = FontFamily.Monospace
-            ),
-            m.range.first,
-            m.range.last + 1
-        )
-    }
+    val blockRanges = ArrayList<IntRange>()
     MD_CODE_BLOCK_RE.findAll(raw).forEach { m ->
+        val start = m.range.first
+        val end = m.range.last + 1
+        blockRanges.add(start until end)
         b.addStyle(
             SpanStyle(
                 color = colors.secondary,
                 background = colors.surfaceContainerHigh,
                 fontFamily = FontFamily.Monospace
             ),
-            m.range.first,
-            m.range.last + 1
+            start,
+            end
         )
+    }
+    val inlineRanges = ArrayList<IntRange>()
+    MD_INLINE_CODE_RE.findAll(raw).forEach { m ->
+        val start = m.range.first
+        if (!isInsideAnyRange(start, blockRanges)) {
+            val end = m.range.last + 1
+            inlineRanges.add(start until end)
+            b.addStyle(
+                SpanStyle(
+                    color = colors.secondary,
+                    background = colors.surfaceContainerHighest,
+                    fontFamily = FontFamily.Monospace
+                ),
+                start,
+                end
+            )
+        }
+    }
+    val codeRanges = ArrayList<IntRange>(blockRanges.size + inlineRanges.size)
+    codeRanges.addAll(blockRanges)
+    codeRanges.addAll(inlineRanges)
+    codeRanges.sortBy { it.first }
+    MD_HEADING_RE.findAll(raw).forEach { m ->
+        if (!isInsideAnyRange(m.range.first, codeRanges)) {
+            b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+        }
+    }
+    MD_QUOTE_RE.findAll(raw).forEach { m ->
+        if (!isInsideAnyRange(m.range.first, codeRanges)) {
+            b.addStyle(SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+        }
+    }
+    MD_BOLD_RE.findAll(raw).forEach { m ->
+        if (!isInsideAnyRange(m.range.first, codeRanges)) {
+            b.addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+        }
+    }
+    MD_ITALIC_RE.findAll(raw).forEach { m ->
+        if (!isInsideAnyRange(m.range.first, codeRanges)) {
+            b.addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+        }
+    }
+    MD_LINK_RE.findAll(raw).forEach { m ->
+        if (!isInsideAnyRange(m.range.first, codeRanges)) {
+            b.addStyle(SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)
+        }
     }
 }
 
@@ -334,6 +358,7 @@ private fun applyCodeSpans(b: AnnotatedString.Builder, raw: String, colors: Colo
             )
         }
     }
+    commentRanges.sortBy { it.first }
     CODE_KW_RE.findAll(raw).forEach { m ->
         val pos = m.range.first
         if (!isInsideAnyRange(pos, stringRanges) && !isInsideAnyRange(pos, commentRanges)) {

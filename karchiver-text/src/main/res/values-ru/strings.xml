@@ -37,12 +37,12 @@
     <string name="kt_stats">О документе</string>
     <string name="kt_stats_summary">%1$d строк · %2$d слов · %3$d симв.</string>
     <string name="kt_unsaved_title">Несохранённые изменения</string>
-    <string name="kt_unsaved_message">Сохранить изменения, оставить сессию в памяти или отменить правки?</string>
-    <string name="kt_keep_session">Оставить в памяти</string>
-    <string name="kt_discard">Отменить</string>
+    <string name="kt_unsaved_message">Сохранить изменения перед выходом или отменить их?</string>
+    <string name="kt_discard">Не сохранять</string>
     <string name="kt_cancel">Отмена</string>
     <string name="kt_password_title">Пароль архива</string>
     <string name="kt_password_hint">Пароль</string>
+    <string name="kt_password_incorrect">Неверный пароль</string>
     <string name="kt_unlock">Открыть</string>
     <string name="kt_copy">Копировать</string>
     <string name="kt_copied">Скопировано</string>

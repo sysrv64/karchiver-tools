@@ -29,9 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -63,6 +66,10 @@ fun TextPreviewPane(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val openUrlSafely: (String) -> Unit = remember(uriHandler) {
+        { url -> runCatching { uriHandler.openUri(url) } }
+    }
 
     when (format) {
         TextFormat.MARKDOWN -> {
@@ -124,7 +131,9 @@ fun TextPreviewPane(
                         }
                         PreviewBlock.Divider -> HorizontalDivider(color = colors.outlineVariant)
                         is PreviewBlock.Heading -> {
-                            val rendered = remember(block.text, colors) { parseMarkdownInline(block.text, colors) }
+                            val rendered = remember(block.text, colors, openUrlSafely) {
+                                parseMarkdownInline(block.text, colors, openUrlSafely)
+                            }
                             val style = when (block.level) {
                                 1 -> MaterialTheme.typography.displayLarge
                                 2 -> MaterialTheme.typography.headlineSmall
@@ -137,7 +146,9 @@ fun TextPreviewPane(
                             }
                         }
                         is PreviewBlock.Quote -> {
-                            val rendered = remember(block.text, colors) { parseMarkdownInline(block.text, colors) }
+                            val rendered = remember(block.text, colors, openUrlSafely) {
+                                parseMarkdownInline(block.text, colors, openUrlSafely)
+                            }
                             Surface(
                                 shape = MaterialTheme.shapes.small,
                                 color = colors.surfaceContainerLow,
@@ -154,7 +165,9 @@ fun TextPreviewPane(
                             }
                         }
                         is PreviewBlock.Bullet -> {
-                            val rendered = remember(block.text, colors) { parseMarkdownInline(block.text, colors) }
+                            val rendered = remember(block.text, colors, openUrlSafely) {
+                                parseMarkdownInline(block.text, colors, openUrlSafely)
+                            }
                             SelectionContainer {
                                 Row(
                                     modifier = Modifier.padding(start = 6.dp),
@@ -166,7 +179,9 @@ fun TextPreviewPane(
                             }
                         }
                         is PreviewBlock.Paragraph -> {
-                            val rendered = remember(block.text, colors) { parseMarkdownInline(block.text, colors) }
+                            val rendered = remember(block.text, colors, openUrlSafely) {
+                                parseMarkdownInline(block.text, colors, openUrlSafely)
+                            }
                             SelectionContainer {
                                 Text(text = rendered, style = MaterialTheme.typography.bodyLarge)
                             }
@@ -330,7 +345,8 @@ private fun parseLatexBlocks(raw: String): List<PreviewBlock> {
 
 private fun parseMarkdownInline(
     input: String,
-    colors: androidx.compose.material3.ColorScheme
+    colors: androidx.compose.material3.ColorScheme,
+    onOpenUrl: (String) -> Unit
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < input.length) {
@@ -374,9 +390,29 @@ private fun parseMarkdownInline(
                     val closeParen = input.indexOf(')', closeBracket + 2)
                     if (closeParen > closeBracket + 2) {
                         val label = input.substring(i + 1, closeBracket)
-                        pushStyle(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
-                        append(label)
-                        pop()
+                        val url = input.substring(closeBracket + 2, closeParen).trim()
+                        val isWebUrl = url.startsWith("https://", ignoreCase = true) ||
+                            url.startsWith("http://", ignoreCase = true)
+                        if (isWebUrl) {
+                            pushLink(
+                                LinkAnnotation.Url(
+                                    url = url,
+                                    styles = TextLinkStyles(
+                                        style = SpanStyle(
+                                            color = colors.primary,
+                                            textDecoration = TextDecoration.Underline
+                                        )
+                                    ),
+                                    linkInteractionListener = { onOpenUrl(url) }
+                                )
+                            )
+                            append(label)
+                            pop()
+                        } else {
+                            pushStyle(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
+                            append(label)
+                            pop()
+                        }
                         i = closeParen + 1
                         continue
                     }
@@ -458,10 +494,24 @@ private val LATEX_SYMBOL_MAP = mapOf(
     "partial" to "∂", "nabla" to "∇"
 )
 
-private fun extractBraceArg(line: String): String {
+internal fun extractBraceArg(line: String): String {
     val start = line.indexOf('{')
-    val end = line.lastIndexOf('}')
-    return if (start >= 0 && end > start) renderLatexInline(line.substring(start + 1, end)) else line
+    if (start < 0) return line
+    var depth = 0
+    var end = -1
+    for (idx in start until line.length) {
+        when (line[idx]) {
+            '{' -> depth++
+            '}' -> {
+                depth--
+                if (depth == 0) {
+                    end = idx
+                    break
+                }
+            }
+        }
+    }
+    return if (end > start) renderLatexInline(line.substring(start + 1, end)) else line
 }
 
 private fun renderLatexInline(input: String): String {

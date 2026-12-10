@@ -37,12 +37,12 @@
     <string name="kt_stats">文档信息</string>
     <string name="kt_stats_summary">%1$d 行 · %2$d 词 · %3$d 字符</string>
     <string name="kt_unsaved_title">未保存的更改</string>
-    <string name="kt_unsaved_message">将此编辑会话保留在内存中、保存更改或放弃？</string>
-    <string name="kt_keep_session">保留在内存</string>
+    <string name="kt_unsaved_message">关闭前是否保存更改，或放弃修改？</string>
     <string name="kt_discard">放弃</string>
     <string name="kt_cancel">取消</string>
     <string name="kt_password_title">压缩包密码</string>
     <string name="kt_password_hint">密码</string>
+    <string name="kt_password_incorrect">密码错误</string>
     <string name="kt_unlock">解锁</string>
     <string name="kt_copy">复制</string>
     <string name="kt_copied">已复制</string>
