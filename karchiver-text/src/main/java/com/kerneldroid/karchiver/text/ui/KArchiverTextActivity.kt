@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
 import com.kerneldroid.karchiver.text.api.LaunchTokenStore
+import com.kerneldroid.karchiver.text.api.OwnProviderLaunchRegistry
 import com.kerneldroid.karchiver.text.api.PendingArchiveAuthStore
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextSessionStore
@@ -89,11 +90,12 @@ class KArchiverTextActivity : ComponentActivity() {
             LaunchTokenStore.take(token)?.let { return it }
         }
 
-        // External VIEW/EDIT intents may only open external content:// URIs (never internal FileProvider or file://).
         val data = intent.data ?: return null
         if (data.scheme != "content") return null
         val ownAuthority = "${packageName}.provider"
-        if (data.authority.equals(ownAuthority, ignoreCase = true)) return null
+        if (data.authority.equals(ownAuthority, ignoreCase = true)) {
+            return OwnProviderLaunchRegistry.take(data.toString())
+        }
 
         val name = queryDisplayName(data) ?: data.lastPathSegment ?: "document.txt"
         val canWrite = (intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0

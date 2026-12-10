@@ -98,7 +98,9 @@ fun KArchiverTextTheme(
         TextThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     val amoled = appearance.themeMode == TextThemeMode.OLED
-    val seedColor = appearance.seedColor?.let { Color(it) }
+    val seedColor = appearance.seedColor?.let { raw ->
+        if ((raw ushr 32) != 0L) Color(raw.toULong()) else Color(raw)
+    }
     val useSystemDynamic = appearance.dynamicColor && seedColor == null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 

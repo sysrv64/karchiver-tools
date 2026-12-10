@@ -266,6 +266,41 @@ object LaunchTokenStore {
     }
 }
 
+object OwnProviderLaunchRegistry {
+    private data class Entry(val source: TextDocumentSource, val createdAtMs: Long)
+    private const val TTL_MS = 2 * 60_000L
+    private val map = ConcurrentHashMap<String, Entry>()
+
+    fun register(
+        uriString: String,
+        source: TextDocumentSource,
+        passwordChars: CharArray? = null
+    ) {
+        if (uriString.isBlank()) return
+        pruneExpired()
+        if (source is TextDocumentSource.ArchiveEntry && passwordChars != null) {
+            PendingArchiveAuthStore.put(source.sessionKey, passwordChars)
+        }
+        map[uriString] = Entry(source, System.currentTimeMillis())
+    }
+
+    fun take(uriString: String?): TextDocumentSource? {
+        if (uriString.isNullOrBlank()) return null
+        pruneExpired()
+        return map.remove(uriString)?.source
+    }
+
+    private fun pruneExpired() {
+        val cutoff = System.currentTimeMillis() - TTL_MS
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            if (it.next().value.createdAtMs < cutoff) {
+                it.remove()
+            }
+        }
+    }
+}
+
 object KArchiverTextRuntime {
     @Volatile
     var backend: TextDocumentBackend? = null

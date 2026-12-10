@@ -2,6 +2,7 @@ package com.kerneldroid.karchiver.text
 
 import com.kerneldroid.karchiver.text.api.LaunchTokenStore
 import com.kerneldroid.karchiver.text.api.LineEnding
+import com.kerneldroid.karchiver.text.api.OwnProviderLaunchRegistry
 import com.kerneldroid.karchiver.text.api.PendingArchiveAuthStore
 import com.kerneldroid.karchiver.text.api.TextAccessMode
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
@@ -64,6 +65,31 @@ class KArchiverTextUnitTest {
         assertEquals(src, LaunchTokenStore.take(token))
         assertNull(LaunchTokenStore.take(token))
         assertNull(LaunchTokenStore.take("invalid-token"))
+    }
+
+    @Test
+    fun ownProviderLaunchRegistry_resolvesRegisteredOnceAndRejectsUnknown() {
+        val uri = "content://com.kerneldroid.karchiver.provider/external/Download/notes.txt"
+        val src = TextDocumentSource.LocalFile("/sdcard/Download/notes.txt", TextAccessMode.LOCAL_WRITABLE)
+        OwnProviderLaunchRegistry.register(uri, src)
+        assertEquals(src, OwnProviderLaunchRegistry.take(uri))
+        assertNull(OwnProviderLaunchRegistry.take(uri))
+        assertNull(OwnProviderLaunchRegistry.take("content://com.kerneldroid.karchiver.provider/root/data/data/secret"))
+
+        val archiveUri = "content://com.kerneldroid.karchiver.provider/cache/open/note.txt"
+        val archiveSrc = TextDocumentSource.ArchiveEntry(
+            archivePath = "/sdcard/secret.7z",
+            entryPath = "note.txt",
+            editable = true,
+            isEncrypted = true
+        )
+        val pw = charArrayOf('k', 'e', 'y')
+        OwnProviderLaunchRegistry.register(archiveUri, archiveSrc, pw)
+        pw.fill('\u0000')
+        assertEquals(archiveSrc, OwnProviderLaunchRegistry.take(archiveUri))
+        val takenPw = PendingArchiveAuthStore.take(archiveSrc.sessionKey)
+        assertArrayEquals("key".toCharArray(), takenPw)
+        takenPw?.fill('\u0000')
     }
 
     @Test
