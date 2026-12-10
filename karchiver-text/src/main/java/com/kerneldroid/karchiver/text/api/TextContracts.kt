@@ -115,6 +115,8 @@ interface TextDocumentBackend {
         passwordChars: CharArray? = null
     ): Result<TextAccessMode>
 
+    fun consumeLastSaveNotice(): String? = null
+
     suspend fun saveAsLocal(
         suggestedName: String,
         bytes: ByteArray,

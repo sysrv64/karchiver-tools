@@ -56,7 +56,6 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -512,7 +511,8 @@ fun KArchiverTextScreen(
                 if (s.source is TextDocumentSource.ArchiveEntry) {
                     onArchiveSaved()
                 }
-                snackbar.showSnackbar(resources.getString(R.string.kt_saved))
+                val notice = b.consumeLastSaveNotice()
+                snackbar.showSnackbar(notice ?: resources.getString(R.string.kt_saved))
                 if (closeAfter) {
                     TextSessionStore.remove(s.key)
                     onExit()
@@ -647,7 +647,12 @@ fun KArchiverTextScreen(
     Scaffold(
         containerColor = bandColor,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            KtDismissibleSnackbarHost(
+                snackbar,
+                Modifier.navigationBarsPadding().imePadding()
+            )
+        },
         topBar = {
             Column(
                 modifier = Modifier
