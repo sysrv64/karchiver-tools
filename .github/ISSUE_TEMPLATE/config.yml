@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Main KArchiver App (Archives, File Manager, Elevation)
+    url: https://github.com/sysrv64/KArchiver/issues/new/choose
+    about: Report bugs or request features for the main KArchiver app (archive formats, storage, Shizuku/Nightzuku/Root).
+  - name: KArchiver Wiki
+    url: https://github.com/sysrv64/KArchiver/wiki
+    about: Documentation for KArchiver and its companion tools.

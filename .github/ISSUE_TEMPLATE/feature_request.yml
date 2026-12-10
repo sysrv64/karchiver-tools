@@ -1,0 +1,45 @@
+name: Tool Feature / New Module Request
+description: Propose an improvement to an existing tool or suggest a new companion tool module
+title: "[Feature]: "
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Propose features for `karchiver-text` or suggest a new modular companion tool for KArchiver.
+        Remember that all KArchiver tools run strictly offline (no `INTERNET` permission).
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Target Module
+      options:
+        - karchiver-text (Text Editor / Viewer)
+        - New companion tool proposal
+        - Build / CI / Developer Experience
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow is missing or painful today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior / API
+      description: Describe the UI, UX, file formats, or host contract changes needed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Offline & Integration Notes
+      description: Any memory/performance constraints, large-file edge cases, or KArchiver host contract impact?
+    validations:
+      required: false

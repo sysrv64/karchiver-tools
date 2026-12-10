@@ -1,0 +1,68 @@
+name: Tool Bug Report
+description: Report a bug in a karchiver-tools module (such as karchiver-text)
+title: "[Bug]: "
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository hosts modular companion tools embedded in KArchiver (currently `karchiver-text`).
+        For archive formats, file browsing, or elevated storage bugs, please open an issue in `sysrv64/KArchiver`.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Tool Module
+      description: Which companion tool or area is affected?
+      options:
+        - karchiver-text (Text Editor / Viewer)
+        - Build / Gradle / CI
+        - Shared / Multiple modules
+    validations:
+      required: true
+
+  - type: input
+    id: host_version
+    attributes:
+      label: KArchiver / Commit Version
+      description: Release version or commit hash where the issue reproduces.
+      placeholder: "e.g. v1.6-beta / commit 2354161"
+    validations:
+      required: true
+
+  - type: input
+    id: input_context
+    attributes:
+      label: File / Input Context
+      description: File extension, approximate size, encoding/BOM, or whether opened directly vs inside an archive.
+      placeholder: "e.g. UTF-8 with BOM .json (120 KB) opened inside a .zip archive"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior vs what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open file ...
+        2. Edit / highlight / search / save ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Stacktrace
+      description: Paste relevant logcat lines or attach a sanitized sample file if applicable.
+      render: text
+    validations:
+      required: false
