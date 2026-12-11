@@ -13,6 +13,14 @@ import com.kerneldroid.karchiver.text.api.encodeTextWithBom
 import com.kerneldroid.karchiver.text.format.JsonTools
 import com.kerneldroid.karchiver.text.format.detectTextFormat
 import com.kerneldroid.karchiver.text.format.extractBraceArg
+import com.kerneldroid.karchiver.text.ui.bucketSearchMatchFractions
+import com.kerneldroid.karchiver.text.ui.buildLineStarts
+import com.kerneldroid.karchiver.text.ui.computeScrollbarMetrics
+import com.kerneldroid.karchiver.text.ui.computeSearchMatchFractions
+import com.kerneldroid.karchiver.text.ui.estimateLogicalLineAtScroll
+import com.kerneldroid.karchiver.text.ui.logicalLineForCharOffset
+import com.kerneldroid.karchiver.text.ui.scrollTargetForDrag
+import com.kerneldroid.karchiver.text.ui.scrollTargetForTrackTap
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -162,5 +170,73 @@ class KArchiverTextUnitTest {
     fun extractBraceArg_stopsAtMatchingBrace() {
         assertEquals("Intro", extractBraceArg("\\section{Intro} \\label{sec:intro}"))
         assertEquals("Nested title", extractBraceArg("\\section{Nested \\textbf{title}} \\label{x}"))
+    }
+
+    @Test
+    fun smartScrollbar_metricsClampThumbAndProgress() {
+        val none = computeScrollbarMetrics(
+            scrollOffsetPx = 0f,
+            maxScrollPx = 0f,
+            viewportHeightPx = 500f,
+            trackHeightPx = 480f,
+            minThumbPx = 44f
+        )
+        assertEquals(0f, none.thumbHeightPx, 0.001f)
+
+        val mid = computeScrollbarMetrics(
+            scrollOffsetPx = 500f,
+            maxScrollPx = 1000f,
+            viewportHeightPx = 500f,
+            trackHeightPx = 600f,
+            minThumbPx = 44f
+        )
+        assertEquals(200f, mid.thumbHeightPx, 0.01f)
+        assertEquals(0.5f, mid.progress, 0.001f)
+        assertEquals(200f, mid.thumbTopPx, 0.01f)
+
+        val hugeDoc = computeScrollbarMetrics(
+            scrollOffsetPx = 100_000f,
+            maxScrollPx = 100_000f,
+            viewportHeightPx = 500f,
+            trackHeightPx = 600f,
+            minThumbPx = 44f
+        )
+        assertEquals(44f, hugeDoc.thumbHeightPx, 0.01f)
+        assertEquals(1f, hugeDoc.progress, 0.001f)
+        assertEquals(556f, hugeDoc.thumbTopPx, 0.01f)
+    }
+
+    @Test
+    fun smartScrollbar_dragAndTapMapAcrossFullRange() {
+        assertEquals(0, scrollTargetForDrag(0f, 0f, 500f, 100f, 1000f))
+        assertEquals(500, scrollTargetForDrag(250f, 50f, 500f, 100f, 1000f))
+        assertEquals(1000, scrollTargetForDrag(600f, 50f, 500f, 100f, 1000f))
+        assertEquals(500, scrollTargetForTrackTap(250f, 500f, 100f, 1000f))
+        assertEquals(0, scrollTargetForTrackTap(10f, 500f, 100f, 1000f))
+        assertEquals(1000, scrollTargetForTrackTap(490f, 500f, 100f, 1000f))
+    }
+
+    @Test
+    fun smartScrollbar_lineLookupAndMatchBucketingWork() {
+        val text = "line1\nline2\nline3\nline4\nline5"
+        val starts = buildLineStarts(text)
+        assertEquals(5, starts.size)
+        assertEquals(1, logicalLineForCharOffset(starts, 0))
+        assertEquals(2, logicalLineForCharOffset(starts, 6))
+        assertEquals(5, logicalLineForCharOffset(starts, text.length))
+        assertEquals(1, estimateLogicalLineAtScroll(starts, null, 0f, 1000f, 0f))
+        assertEquals(3, estimateLogicalLineAtScroll(starts, null, 500f, 1000f, 0f))
+        assertEquals(5, estimateLogicalLineAtScroll(starts, null, 1000f, 1000f, 0f))
+
+        val rawFractions = computeSearchMatchFractions(
+            matches = listOf(0..2, 1..3, 14..16, 25..28),
+            textLength = text.length,
+            layout = null
+        )
+        assertEquals(4, rawFractions.size)
+        val bucketed = bucketSearchMatchFractions(listOf(0.0f, 0.001f, 0.5f, 0.5001f, 1.0f), bucketCount = 50)
+        assertEquals(3, bucketed.size)
+        assertEquals(0f, bucketed.first(), 0.001f)
+        assertEquals(1f, bucketed.last(), 0.001f)
     }
 }

@@ -987,6 +987,8 @@ fun KArchiverTextScreen(
                                         fontSizeSp = fontSizeSp,
                                         searchQuery = if (viewModel.showSearchBar) viewModel.searchQuery else "",
                                         searchCaseSensitive = viewModel.searchCaseSensitive,
+                                        searchMatches = if (viewModel.showSearchBar) searchMatches else emptyList(),
+                                        currentMatchIndex = if (viewModel.showSearchBar) currentMatchIdx else -1,
                                         vScroll = editorVScroll,
                                         hScroll = editorHScroll,
                                         textLayoutResult = textLayoutResult,
@@ -1528,6 +1530,8 @@ private fun EditorCanvas(
     fontSizeSp: Float,
     searchQuery: String,
     searchCaseSensitive: Boolean,
+    searchMatches: List<IntRange>,
+    currentMatchIndex: Int,
     vScroll: ScrollState,
     hScroll: ScrollState,
     textLayoutResult: TextLayoutResult?,
@@ -1571,7 +1575,7 @@ private fun EditorCanvas(
             val fieldModifier = Modifier
                 .weight(1f)
                 .heightIn(min = minFieldHeight)
-                .padding(horizontal = 10.dp)
+                .padding(start = 10.dp, end = 14.dp)
                 .let { if (wordWrap) it else it.horizontalScroll(hScroll) }
             BasicTextField(
                 value = value,
@@ -1584,6 +1588,14 @@ private fun EditorCanvas(
                 modifier = fieldModifier
             )
         }
+        KtSmartEditorScrollbar(
+            scrollState = vScroll,
+            text = value.text,
+            textLayoutResult = textLayoutResult,
+            searchMatches = searchMatches,
+            currentMatchIndex = currentMatchIndex,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

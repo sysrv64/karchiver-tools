@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.kerneldroid.karchiver.text.R
 import com.kerneldroid.karchiver.text.api.TextFormat
+import com.kerneldroid.karchiver.text.ui.KtSmartLazyScrollbar
 import kotlinx.coroutines.delay
 
 private sealed interface PreviewBlock {
@@ -71,14 +74,17 @@ fun TextPreviewPane(
         { url -> runCatching { uriHandler.openUri(url) } }
     }
 
-    when (format) {
-        TextFormat.MARKDOWN -> {
-            val blocks = remember(text) { parseMarkdownBlocks(text) }
-            LazyColumn(
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+    val listState = rememberLazyListState()
+    Box(modifier = modifier.fillMaxSize()) {
+        when (format) {
+            TextFormat.MARKDOWN -> {
+                val blocks = remember(text) { parseMarkdownBlocks(text) }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 itemsIndexed(blocks, key = { idx, b -> "${idx}_${b.javaClass.simpleName}" }) { _, block ->
                     when (block) {
                         is PreviewBlock.CodeBlock -> {
@@ -194,7 +200,8 @@ fun TextPreviewPane(
         TextFormat.LATEX -> {
             val blocks = remember(text) { parseLatexBlocks(text) }
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -234,7 +241,8 @@ fun TextPreviewPane(
         }
         TextFormat.JSON -> {
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -246,7 +254,8 @@ fun TextPreviewPane(
         else -> {
             val paragraphs = remember(text) { text.split('\n') }
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -257,6 +266,11 @@ fun TextPreviewPane(
                 }
             }
         }
+        }
+        KtSmartLazyScrollbar(
+            listState = listState,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
