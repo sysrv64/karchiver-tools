@@ -65,6 +65,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1548,12 +1554,32 @@ private fun EditorCanvas(
         color = colors.onSurface
     )
 
+    var pressedScroll by remember { mutableIntStateOf(-1) }
+    var restoreTarget by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(restoreTarget) {
+        val target = restoreTarget
+        if (target >= 0) {
+            repeat(12) {
+                withFrameNanos { }
+                if (vScroll.value != target) vScroll.scrollTo(target.coerceAtMost(vScroll.maxValue))
+            }
+            restoreTarget = -1
+        }
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val minFieldHeight = (maxHeight - 24.dp).coerceAtLeast(120.dp)
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press) pressedScroll = vScroll.value
+                        }
+                    }
+                }
                 .verticalScroll(vScroll)
                 .padding(vertical = 12.dp)
         ) {
@@ -1585,7 +1611,9 @@ private fun EditorCanvas(
                 cursorBrush = SolidColor(colors.primary),
                 visualTransformation = visual,
                 onTextLayout = onTextLayout,
-                modifier = fieldModifier
+                modifier = fieldModifier.onFocusChanged { state ->
+                    if (state.isFocused && pressedScroll >= 0) restoreTarget = pressedScroll
+                }
             )
         }
         KtSmartEditorScrollbar(
