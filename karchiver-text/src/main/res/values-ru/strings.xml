@@ -3,6 +3,7 @@
     <string name="kt_save_as">Сохранить как…</string>
     <string name="kt_saved">Сохранено</string>
     <string name="kt_save_failed">Ошибка сохранения: %1$s</string>
+    <string name="kt_save_stale_view">Этот документ был сохранён или перезагружен в другом окне. Ваши изменения остаются в редакторе; используйте «Сохранить как…», чтобы сохранить их.</string>
     <string name="kt_load_failed">Не удалось открыть файл: %1$s</string>
     <string name="kt_read_only_root">Root-путь · Только чтение (защита)</string>
     <string name="kt_read_only_archive">Архив только для чтения</string>

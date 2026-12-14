@@ -4,6 +4,7 @@
     <string name="kt_save_as">Save as…</string>
     <string name="kt_saved">Saved</string>
     <string name="kt_save_failed">Save failed: %1$s</string>
+    <string name="kt_save_stale_view">This document was saved or reloaded in another window. Your edits are still here; use Save as… to keep them.</string>
     <string name="kt_load_failed">Could not open file: %1$s</string>
     <string name="kt_read_only_root">Root path · Read-only protection</string>
     <string name="kt_read_only_archive">Read-only archive</string>

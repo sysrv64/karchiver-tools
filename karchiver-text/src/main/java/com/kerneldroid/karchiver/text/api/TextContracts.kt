@@ -147,7 +147,8 @@ data class TextEditorSession(
     val cursorEnd: Int = 0,
     val isEncryptedArchive: Boolean = false,
     val sourceModifiedMillis: Long = 0L,
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val baseline: Long = 0L
 ) {
     val isDirty: Boolean
         get() = text != originalText ||
@@ -177,6 +178,9 @@ object TextSessionStore {
     private const val PASSWORD_TTL_MS = 15 * 60_000L
 
     private val sessions = ConcurrentHashMap<String, TextEditorSession>()
+    private val baselines = HashMap<String, Long>()
+    private val savesInProgress = HashMap<String, Long>()
+    private var lastBaseline = 0L
     private val passwords = ConcurrentHashMap<String, PasswordEntry>()
     private val _sessionList = MutableStateFlow<List<TextEditorSession>>(emptyList())
     val sessionList: StateFlow<List<TextEditorSession>> = _sessionList.asStateFlow()
@@ -187,6 +191,31 @@ object TextSessionStore {
         pruneExpiredPasswords()
         sessions[session.key] = session
         publish()
+    }
+
+    fun newBaseline(key: String): Long = synchronized(baselines) {
+        lastBaseline += 1
+        baselines[key] = lastBaseline
+        lastBaseline
+    }
+
+    fun loadTicket(key: String): Long = synchronized(baselines) { baselines[key] ?: 0L }
+
+    fun completeLoad(key: String, ticket: Long): Long? = synchronized(baselines) {
+        if (key in savesInProgress || (baselines[key] ?: 0L) != ticket) null else newBaseline(key)
+    }
+
+    fun tryBeginSave(key: String, baseline: Long): Long? = synchronized(baselines) {
+        if (baselines[key] != baseline || key in savesInProgress) return null
+        lastBaseline += 1
+        savesInProgress[key] = lastBaseline
+        lastBaseline
+    }
+
+    fun finishSave(key: String, claim: Long): Long? = synchronized(baselines) {
+        if (savesInProgress[key] != claim) return null
+        savesInProgress.remove(key)
+        newBaseline(key)
     }
 
     fun hasPassword(key: String): Boolean {

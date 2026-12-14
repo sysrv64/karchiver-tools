@@ -72,6 +72,13 @@ class KArchiverTextActivity : ComponentActivity() {
         }
     }
 
+    override fun finish() {
+        if (viewModelRef?.archiveSaved == true) {
+            setResult(Activity.RESULT_OK)
+        }
+        super.finish()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val keyToSave = viewModelRef?.resolvedSource?.sessionKey ?: initialSessionKey

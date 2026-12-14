@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextSessionStore
 
@@ -24,6 +25,10 @@ class KArchiverTextViewModel : ViewModel() {
     private var initialPassword: CharArray? = null
     var archiveSaved: Boolean = false
     var sessionLoadedInVm: Boolean = false
+
+    internal val retainedView = RetainedEditorView()
+
+    internal val saveOperation = TextSaveOperation(viewModelScope)
 
     internal val undoStack = mutableStateListOf<UndoPatch>()
     internal val redoStack = mutableStateListOf<UndoPatch>()

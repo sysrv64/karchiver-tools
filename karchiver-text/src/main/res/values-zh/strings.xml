@@ -3,6 +3,7 @@
     <string name="kt_save_as">另存为…</string>
     <string name="kt_saved">已保存</string>
     <string name="kt_save_failed">保存失败：%1$s</string>
+    <string name="kt_save_stale_view">此文档已在另一个窗口中保存或重新加载。您的编辑仍保留在编辑器中；请使用“另存为…”保存。</string>
     <string name="kt_load_failed">无法打开文件：%1$s</string>
     <string name="kt_read_only_root">Root 路径 · 只读保护</string>
     <string name="kt_read_only_archive">只读压缩包</string>
