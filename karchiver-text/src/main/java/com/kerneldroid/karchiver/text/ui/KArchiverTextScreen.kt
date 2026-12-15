@@ -417,6 +417,14 @@ fun KArchiverTextScreen(
         }
     }
 
+    fun finishCloseIfRequested() {
+        val session = viewModel.retainedView.takeCloseRequest() ?: return
+        TextSessionStore.remove(session.key)
+        activeSessionKey = null
+        ownSession(null)
+        onExit()
+    }
+
     LaunchedEffect(Unit) {
         viewModel.saveOperation.outcome.collect { pending ->
             if (pending == null) return@collect
@@ -425,11 +433,7 @@ fun KArchiverTextScreen(
             val updated = viewModel.retainedView.applyOutcome(done)
             val mine = updated != null
             if (updated != null) {
-                if (viewModel.retainedView.closeRequested) {
-                    TextSessionStore.remove(saved.key)
-                } else {
-                    TextSessionStore.put(updated)
-                }
+                TextSessionStore.put(updated)
                 currentSession = updated
             }
             done.result.onSuccess {
@@ -439,11 +443,7 @@ fun KArchiverTextScreen(
                 if (!mine) return@onSuccess
                 passwordError = null
                 snackbar.showSnackbar(done.notice ?: resources.getString(R.string.kt_saved))
-                if (done.closeAfter) {
-                    activeSessionKey = null
-                    ownSession(null)
-                    onExit()
-                }
+                finishCloseIfRequested()
             }.onFailure { err ->
                 if (!mine) return@onFailure
                 val msg = err.message.orEmpty()
@@ -465,9 +465,12 @@ fun KArchiverTextScreen(
     }
 
     LaunchedEffect(initialSource) {
-        if (initialSource == null || viewModel.retainedView.closeRequested) {
+        if (initialSource == null) {
             viewModel.consumeInitialPassword()?.fill('\u0000')
             onExit()
+        } else if (viewModel.retainedView.closeRequested) {
+            viewModel.consumeInitialPassword()?.fill('\u0000')
+            finishCloseIfRequested()
         } else if (ownedAtEntry?.key == initialSource.sessionKey) {
             viewModel.consumeInitialPassword()?.fill('\u0000')
         } else {

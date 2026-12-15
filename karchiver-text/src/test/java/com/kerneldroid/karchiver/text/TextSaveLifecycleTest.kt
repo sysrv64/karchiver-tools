@@ -308,5 +308,47 @@ class TextSaveLifecycleTest {
         assertTrue(op.start(SyntheticBackend("base"), retry, retry.text.toByteArray(), null, closeAfter = true))
         assertNotNull(retained.applyOutcome(awaitOutcome(op)))
         assertTrue(retained.closeRequested)
+        val saved = retained.session!!
+        retained.publish(saved.copy(cursorStart = 1, cursorEnd = 1))
+        assertNotNull(retained.takeCloseRequest())
+        assertNull(retained.takeCloseRequest())
+    }
+
+    @Test
+    fun saveAndCloseDoesNotCloseOverANewerDirtyDraft() {
+        val backend = SyntheticBackend("base").apply { gate = CompletableDeferred() }
+        val op = TextSaveOperation(scope)
+        val retained = RetainedEditorView()
+        val captured = session("captured", TextSessionStore.newBaseline(key))
+        retained.publish(captured)
+        try {
+            assertTrue(op.start(backend, captured, captured.text.toByteArray(), null, closeAfter = true))
+            runBlocking { withTimeout(5000) { backend.saveStarted.await() } }
+            retained.publish(captured.copy(text = "captured + newer input"))
+            backend.gate!!.complete(Unit)
+            val updated = retained.applyOutcome(awaitOutcome(op))!!
+            assertEquals("captured", backend.bytes.decodeToString())
+            assertEquals("captured + newer input", updated.text)
+            assertTrue(updated.isDirty)
+            assertNull(retained.takeCloseRequest())
+        } finally {
+            backend.gate!!.complete(Unit)
+        }
+    }
+
+    @Test
+    fun editWhileSaveConfirmationIsVisibleCancelsClose() {
+        val op = TextSaveOperation(scope)
+        val retained = RetainedEditorView()
+        val view = session("saved", TextSessionStore.newBaseline(key))
+        retained.publish(view)
+        assertTrue(op.start(SyntheticBackend("base"), view, view.text.toByteArray(), null, closeAfter = true))
+        val saved = retained.applyOutcome(awaitOutcome(op))!!
+        assertTrue(retained.closeRequested)
+
+        retained.publish(saved.copy(text = "late input"))
+        assertNull(retained.takeCloseRequest())
+        assertEquals("late input", retained.session!!.text)
+        assertTrue(retained.session!!.isDirty)
     }
 }

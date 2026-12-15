@@ -11,6 +11,9 @@ internal class RetainedEditorView {
         private set
 
     fun publish(session: TextEditorSession?) {
+        if (closeRequested && (session == null || this.session?.hasSameEditableContent(session) != true)) {
+            closeRequested = false
+        }
         this.session = session
     }
 
@@ -38,9 +41,17 @@ internal class RetainedEditorView {
             onFailure = { current.copy(baseline = done.baseline) }
         )
         session = updated
-        if (done.result.isSuccess && done.closeAfter) {
-            closeRequested = true
-        }
+        closeRequested = done.result.isSuccess && done.closeAfter && current.hasSameEditableContent(saved)
         return updated
     }
+
+    fun takeCloseRequest(): TextEditorSession? {
+        if (!closeRequested) return null
+        closeRequested = false
+        return session
+    }
+
+    private fun TextEditorSession.hasSameEditableContent(other: TextEditorSession): Boolean =
+        key == other.key && text == other.text && charsetName == other.charsetName &&
+            lineEnding == other.lineEnding && hasBom == other.hasBom
 }
