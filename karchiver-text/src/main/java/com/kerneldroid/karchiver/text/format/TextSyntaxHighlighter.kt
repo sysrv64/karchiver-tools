@@ -12,9 +12,6 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import com.kerneldroid.karchiver.text.api.TextFormat
 import java.util.Locale
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
 
 fun detectTextFormat(fileName: String): TextFormat {
     val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
@@ -28,50 +25,6 @@ fun detectTextFormat(fileName: String): TextFormat {
         "sh", "bash", "zsh", "sql", "css", "scss", "go", "dart", "lua", "smali",
         "gradle", "json5" -> TextFormat.CODE
         else -> TextFormat.PLAIN
-    }
-}
-
-object JsonTools {
-    private fun parseStrict(trimmed: String): Any {
-        val tokener = JSONTokener(trimmed)
-        val parsed = tokener.nextValue()
-        if (parsed !is JSONObject && parsed !is JSONArray) {
-            error("Root must be a JSON object or array")
-        }
-        val trailing = tokener.nextClean()
-        if (trailing != '\u0000') {
-            error("Unexpected trailing characters after JSON root")
-        }
-        return parsed
-    }
-
-    fun validate(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "Empty JSON"
-        return try {
-            parseStrict(trimmed)
-            null
-        } catch (e: Exception) {
-            e.message ?: "Invalid JSON"
-        }
-    }
-
-    fun format(raw: String, indentSpaces: Int = 2): Result<String> = runCatching {
-        val trimmed = raw.trim()
-        when (val parsed = parseStrict(trimmed)) {
-            is JSONObject -> parsed.toString(indentSpaces)
-            is JSONArray -> parsed.toString(indentSpaces)
-            else -> error("Root must be a JSON object or array")
-        }
-    }
-
-    fun minify(raw: String): Result<String> = runCatching {
-        val trimmed = raw.trim()
-        when (val parsed = parseStrict(trimmed)) {
-            is JSONObject -> parsed.toString()
-            is JSONArray -> parsed.toString()
-            else -> error("Root must be a JSON object or array")
-        }
     }
 }
 

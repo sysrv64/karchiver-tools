@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,7 +26,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,9 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.kerneldroid.karchiver.text.R
+import com.kerneldroid.karchiver.text.api.DocumentTooLarge
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.ui.KtSmartLazyScrollbar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private sealed interface PreviewBlock {
     data class Heading(val level: Int, val text: String) : PreviewBlock
@@ -247,7 +253,7 @@ fun TextPreviewPane(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item(key = "json_preview") {
-                    JsonPreviewContent(text, onFormatJson, onMinifyJson)
+                    key(text) { JsonPreviewContent(text, onFormatJson, onMinifyJson) }
                 }
             }
         }
@@ -553,14 +559,17 @@ private fun JsonPreviewContent(
     onMinifyJson: (() -> Unit)?
 ) {
     val colors = MaterialTheme.colorScheme
-    val (validationError, pretty) = remember(raw) {
-        val formatted = JsonTools.format(raw)
-        if (formatted.isSuccess) {
-            null to formatted.getOrThrow()
-        } else {
-            (formatted.exceptionOrNull()?.message ?: "Invalid JSON") to raw
-        }
+    val formatted by produceState<Result<String>?>(null, raw) {
+        value = withContext(Dispatchers.Default) { JsonTools.format(raw) }
     }
+    val result = formatted
+    if (result == null) {
+        CircularProgressIndicator()
+        return
+    }
+    val tooLarge = result.exceptionOrNull() is DocumentTooLarge
+    val validationError = result.exceptionOrNull()?.let { it.message ?: "Invalid JSON" }
+    val pretty = result.getOrNull() ?: raw
     val highlighted = remember(pretty, colors) {
         if (pretty.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
             highlightText(pretty, TextFormat.JSON, colors)
@@ -581,18 +590,18 @@ private fun JsonPreviewContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (validationError == null) {
-                        stringResource(R.string.kt_json_valid)
-                    } else {
-                        stringResource(R.string.kt_json_invalid, validationError)
+                    text = when {
+                        tooLarge -> stringResource(R.string.kt_preview_limit)
+                        validationError == null -> stringResource(R.string.kt_json_valid)
+                        else -> stringResource(R.string.kt_json_invalid, validationError)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (validationError == null) colors.onSecondaryContainer else colors.onErrorContainer,
                     modifier = Modifier.weight(1f)
                 )
-                if (validationError == null) {
+                if (validationError == null || tooLarge) {
                     Row {
-                        if (onFormatJson != null) {
+                        if (onFormatJson != null && !tooLarge) {
                             TextButton(onClick = onFormatJson) {
                                 Text(stringResource(R.string.kt_json_format))
                             }
