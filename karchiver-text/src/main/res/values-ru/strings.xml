@@ -36,7 +36,7 @@
     <string name="kt_json_valid">Корректный JSON</string>
     <string name="kt_json_invalid">Ошибка JSON: %1$s</string>
     <string name="kt_stats">О документе</string>
-    <string name="kt_stats_summary">%1$d строк · %2$d слов · %3$d симв.</string>
+    <string name="kt_stats_summary">Строк: %1$d · Слов: %2$d · Символов: %3$d</string>
     <string name="kt_unsaved_title">Несохранённые изменения</string>
     <string name="kt_unsaved_message">Сохранить изменения перед выходом или отменить их?</string>
     <string name="kt_discard">Не сохранять</string>
@@ -53,4 +53,24 @@
     <string name="kt_overwrite_title">Перезаписать файл?</string>
     <string name="kt_overwrite_message">Файл «%1$s» уже существует. Перезаписать его?</string>
     <string name="kt_overwrite">Перезаписать</string>
+    <string name="kt_size_limit">Это изменение превысит лимит редактора в 2 МиБ. Текст не заменён.</string>
+    <string name="kt_save_conflict">Файл изменён, занят или открыт с несохранёнными правками в другом окне. Сохраните копию под другим именем.</string>
+    <string name="kt_encode_failed">Не все символы можно сохранить в %1$s. Проверьте текст или выберите UTF-8.</string>
+    <string name="kt_decode_failed">В этой кодировке файл нельзя прочитать без потери символов.</string>
+    <string name="kt_changed_loading">Документ изменился во время загрузки. Откройте его заново, чтобы увидеть последнюю версию.</string>
+    <string name="kt_io_error">Не удалось выполнить операцию с файлом</string>
+    <string name="kt_encoding_fallback">Файл не в UTF-8. Он открыт в %1$s без потери байтов. Проверьте кодировку в инструментах редактора.</string>
+    <string name="kt_back">Назад</string>
+    <string name="kt_parent_folder">В родительскую папку</string>
+    <string name="kt_folder_failed">Не удалось открыть папку. Проверьте доступ или выберите другую.</string>
+    <string name="kt_retry">Повторить</string>
+    <string name="kt_case_sensitive">Учитывать регистр</string>
+    <string name="kt_find_prev">Предыдущее совпадение</string>
+    <string name="kt_find_next">Следующее совпадение</string>
+    <string name="kt_close_find">Закрыть поиск</string>
+    <string name="kt_show_replace">Показать поле замены</string>
+    <string name="kt_preview_limit">Отформатированный текст превышает 2 МиБ. Показан оригинал.</string>
+    <string name="kt_encoding_open">При выборе другой кодировки файл откроется заново.</string>
+    <string name="kt_encoding_save">Выберите кодировку для следующего сохранения.</string>
+    <string name="kt_backend_unavailable">Файловая служба недоступна. Откройте документ заново из KArchiver.</string>
 </resources>

@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -12,7 +14,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -34,11 +34,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +53,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -63,15 +68,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,39 +80,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kerneldroid.karchiver.text.R
 import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
 import com.kerneldroid.karchiver.text.api.LineEnding
-import com.kerneldroid.karchiver.text.api.LoadedTextDocument
+import com.kerneldroid.karchiver.text.api.MAX_DOCUMENT_BYTES
+import com.kerneldroid.karchiver.text.api.DocumentTooLarge
 import com.kerneldroid.karchiver.text.api.TextAccessMode
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextEditorSession
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.api.TextSessionStore
-import com.kerneldroid.karchiver.text.api.encodeTextWithBom
 import com.kerneldroid.karchiver.text.format.JsonTools
 import com.kerneldroid.karchiver.text.format.SyntaxHighlightVisualTransformation
 import com.kerneldroid.karchiver.text.format.TextPreviewPane
 import com.kerneldroid.karchiver.text.format.detectTextFormat
 import com.kerneldroid.karchiver.text.theme.LocalTextAppearance
-import java.nio.charset.Charset
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.IllegalCharsetNameException
+import java.nio.charset.UnsupportedCharsetException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -125,7 +138,6 @@ private const val BAR_TINT_MILLIS = 600
 private const val MAX_UNDO_STEPS = 200
 private const val MAX_UNDO_DELTA_CHARS = 2_000_000
 private const val UNDO_COALESCE_WINDOW_MS = 800L
-private const val MAX_SEARCH_MATCHES = 2_000
 private const val LOAD_ATTEMPTS = 20
 private const val LOAD_RETRY_DELAY_MS = 250L
 private const val PREFS_NAME = "karchiver_text_prefs"
@@ -135,7 +147,13 @@ private const val PREF_SYMBOL_BAR = "show_symbol_bar"
 private const val PREF_MONOSPACE = "monospace"
 private const val PREF_FONT_SIZE = "font_size_sp"
 
-private enum class PendingPasswordAction { OPEN, SAVE }
+// Older archive backends signal a password request in an exception message.
+// Never infer one from a local/URI path or from a failed "Save as" export.
+private fun String.requestsArchivePassword(): Boolean =
+    contains("password", ignoreCase = true) || contains("encrypted", ignoreCase = true)
+
+private fun String.indicatesWrongPassword(): Boolean =
+    contains("incorrect", ignoreCase = true) || contains("wrong", ignoreCase = true)
 
 private fun computeUndoPatch(before: TextFieldValue, after: TextFieldValue): UndoPatch {
     val a = before.text
@@ -191,43 +209,37 @@ fun KArchiverTextScreen(
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resources = LocalResources.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val appearance = LocalTextAppearance.current
+    val narrowHeader = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } < 448.dp
     val backend = KArchiverTextRuntime.backend
     val colors = MaterialTheme.colorScheme
     val prefs = remember(context) { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
-    var activeSessionKey by remember { mutableStateOf(initialSource?.sessionKey) }
     val ownedAtEntry = remember { viewModel.retainedView.session }
-    fun restoredSession(key: String?): TextEditorSession? =
-        key?.let { k -> viewModel.retainedView.session?.takeIf { it.key == k } }
-    var currentSession by remember(activeSessionKey) {
-        mutableStateOf(restoredSession(activeSessionKey))
+    var currentSession by remember {
+        mutableStateOf(ownedAtEntry?.takeIf { it.key == initialSource?.sessionKey })
     }
     fun ownSession(session: TextEditorSession?) {
         viewModel.retainedView.publish(session)
         currentSession = session
     }
-    var loading by remember { mutableStateOf(initialSource != null && currentSession == null) }
-    var savingAs by remember { mutableStateOf(false) }
+    var loading by remember {
+        mutableStateOf(initialSource != null && currentSession == null && viewModel.archivePrompt == null)
+    }
+    var encodingJob by remember { mutableStateOf<Job?>(null) }
     val savePending by viewModel.saveOperation.pending.collectAsState()
     val saveOutcome by viewModel.saveOperation.outcome.collectAsState()
-    val saving = savingAs || savePending != null || saveOutcome != null
+    var transforming by remember { mutableStateOf(false) }
+    val saving = transforming || savePending != null || saveOutcome != null
     var loadError by remember { mutableStateOf<String?>(null) }
 
-    var pendingPasswordAction by remember { mutableStateOf<Pair<TextDocumentSource, PendingPasswordAction>?>(null) }
-    var passwordError by remember { mutableStateOf<String?>(null) }
-    var pendingCloseAfterSave by remember { mutableStateOf(false) }
-    val passwordState = rememberTextFieldState()
-
-    var showUnsavedDialog by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
-    var showSaveAsDialog by remember { mutableStateOf(false) }
-    var pendingOverwrite by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var showLineNumbers by remember { mutableStateOf(prefs.getBoolean(PREF_LINE_NUMBERS, true)) }
     var wordWrap by remember { mutableStateOf(prefs.getBoolean(PREF_WORD_WRAP, true)) }
@@ -241,8 +253,8 @@ fun KArchiverTextScreen(
     val editorHScroll = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-    var fieldValue by remember(activeSessionKey) {
-        val s = restoredSession(activeSessionKey)
+    var fieldValue by remember {
+        val s = currentSession
         mutableStateOf(
             TextFieldValue(
                 text = s?.text.orEmpty(),
@@ -254,19 +266,47 @@ fun KArchiverTextScreen(
         )
     }
 
+    var pendingReveal by remember { mutableStateOf<Int?>(null) }
     fun scrollToOffset(offset: Int) {
-        val layout = textLayoutResult ?: return
+        val layout = textLayoutResult
+        if (layout == null || layout.layoutInput.text.text != fieldValue.text) {
+            pendingReveal = offset
+            return
+        }
+        pendingReveal = null
         val safe = offset.coerceIn(0, layout.layoutInput.text.length)
         val rect = layout.getCursorRect(safe)
         val marginPx = with(density) { 96.dp.toPx() }
         val targetY = (rect.top - marginPx).coerceAtLeast(0f).roundToInt()
         val targetX = if (!wordWrap) (rect.left - marginPx).coerceAtLeast(0f).roundToInt() else null
         scope.launch {
-            editorVScroll.animateScrollTo(targetY)
+            if (appearance.microAnimations) editorVScroll.animateScrollTo(targetY) else editorVScroll.scrollTo(targetY)
             if (targetX != null) {
-                editorHScroll.animateScrollTo(targetX)
+                if (appearance.microAnimations) editorHScroll.animateScrollTo(targetX) else editorHScroll.scrollTo(targetX)
             }
         }
+    }
+
+    LaunchedEffect(textLayoutResult, pendingReveal) {
+        val offset = pendingReveal ?: return@LaunchedEffect
+        if (offset == fieldValue.selection.min && textLayoutResult?.layoutInput?.text?.text == fieldValue.text) {
+            scrollToOffset(offset)
+        } else if (offset != fieldValue.selection.min) {
+            pendingReveal = null
+        }
+    }
+
+    fun showNotice(message: String) {
+        scope.launch { snackbar.showSnackbar(message) }
+    }
+
+    fun documentError(error: Throwable, charset: String? = null): String = when (error) {
+        is DocumentTooLarge -> resources.getString(R.string.kt_size_limit)
+        is SaveConflict -> resources.getString(R.string.kt_save_conflict)
+        is CharacterCodingException, is UnsupportedCharsetException, is IllegalCharsetNameException ->
+            if (charset == null) resources.getString(R.string.kt_decode_failed)
+            else resources.getString(R.string.kt_encode_failed, charset)
+        else -> error.message.orEmpty().ifBlank { resources.getString(R.string.kt_io_error) }
     }
 
     fun openSource(
@@ -293,7 +333,6 @@ fun KArchiverTextScreen(
                 lineEnding = LineEnding.LF,
                 baseline = TextSessionStore.newBaseline(source.sessionKey)
             ).also { TextSessionStore.put(it) }
-            activeSessionKey = session.key
             ownSession(session)
             fieldValue = TextFieldValue(
                 text = session.text,
@@ -311,7 +350,7 @@ fun KArchiverTextScreen(
         if (b == null) {
             passwordChars?.fill('\u0000')
             loading = false
-            loadError = "Backend unavailable"
+            loadError = resources.getString(R.string.kt_backend_unavailable)
             return
         }
 
@@ -321,15 +360,22 @@ fun KArchiverTextScreen(
             try {
                 val existing = TextSessionStore.get(source.sessionKey)
                 if (!forceReload && existing != null) {
-                    val diskMod = b.getSourceModifiedMillis(source)
-                    val isFresh = existing.isDirty ||
-                        (if (diskMod > 0L) diskMod == existing.sourceModifiedMillis else viewModel.sessionLoadedInVm)
+                    // A failed metadata probe isn't a failed document read.
+                    // If freshness is uncertain, load the actual content.
+                    val diskMod = if (existing.isDirty) 0L else try {
+                        b.getSourceModifiedMillis(source)
+                    } catch (_: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        0L
+                    }
+                    val isFresh = TextSessionStore.isCurrent(existing) && (
+                        existing.isDirty || (if (diskMod > 0L) diskMod == existing.sourceModifiedMillis else viewModel.sessionLoadedInVm)
+                    )
                     if (isFresh) {
                         if (passwordChars != null) {
                             TextSessionStore.setPassword(existing.key, passwordChars)
                         }
                         viewModel.sessionLoadedInVm = true
-                        activeSessionKey = existing.key
                         ownSession(existing)
                         fieldValue = TextFieldValue(
                             text = existing.text,
@@ -344,30 +390,26 @@ fun KArchiverTextScreen(
                     }
                 }
 
-                var res: Result<LoadedTextDocument>
+                var res: Result<DecodedDocument>
                 var installed: Long? = null
                 var attempts = 0
                 do {
                     if (attempts > 0) delay(LOAD_RETRY_DELAY_MS)
                     val ticket = TextSessionStore.loadTicket(source.sessionKey)
-                    res = b.loadDocument(source, passwordChars)
-                    val doc = res.getOrNull() ?: break
+                    res = b.loadDecoded(source, passwordChars)
+                    if (res.isFailure) break
                     installed = TextSessionStore.completeLoad(source.sessionKey, ticket)
-                    if (installed == null) doc.bytes.fill(0)
                     attempts++
                 } while (installed == null && attempts < LOAD_ATTEMPTS)
                 loading = false
                 if (res.isSuccess && installed == null) {
-                    loadError = "Document changed while loading"
+                    loadError = resources.getString(R.string.kt_changed_loading)
                     return@launch
                 }
-                res.onSuccess { doc ->
-                    val normalized = try {
-                        val charset = runCatching { Charset.forName(doc.charsetName) }.getOrElse { Charsets.UTF_8 }
-                        val bomOffset = doc.bomLength.coerceIn(0, doc.bytes.size)
-                        String(doc.bytes, bomOffset, doc.bytes.size - bomOffset, charset).replace("\r\n", "\n")
-                    } finally {
-                        doc.bytes.fill(0)
+                res.onSuccess { (doc, content) ->
+                    val normalized = content.text
+                    if (content.usedFallback) {
+                        showNotice(resources.getString(R.string.kt_encoding_fallback, content.charset))
                     }
                     if (passwordChars != null) {
                         TextSessionStore.setPassword(source.sessionKey, passwordChars)
@@ -379,9 +421,9 @@ fun KArchiverTextScreen(
                         format = detectTextFormat(doc.source.displayName),
                         text = normalized,
                         originalText = normalized,
-                        charsetName = doc.charsetName,
+                        charsetName = content.charset,
                         lineEnding = doc.lineEnding,
-                        hasBom = doc.bomLength > 0 && doc.charsetName.equals("UTF-8", ignoreCase = true),
+                        hasBom = content.hasUtf8Bom,
                         isEncryptedArchive = (doc.source as? TextDocumentSource.ArchiveEntry)?.isEncrypted == true ||
                             passwordChars != null,
                         sourceModifiedMillis = doc.lastModifiedMillis,
@@ -389,28 +431,27 @@ fun KArchiverTextScreen(
                     )
                     TextSessionStore.put(session)
                     viewModel.sessionLoadedInVm = true
-                    activeSessionKey = session.key
                     ownSession(session)
                     fieldValue = TextFieldValue(normalized)
-                    passwordError = null
                     undoStack.clear()
                     redoStack.clear()
                     viewModel.previewMode = false
                 }.onFailure { err ->
                     val msg = err.message.orEmpty()
-                    if (msg.contains("password", ignoreCase = true) ||
-                        msg.contains("encrypted", ignoreCase = true)
-                    ) {
-                        passwordError = if (fromPasswordPrompt || msg.contains("incorrect", ignoreCase = true) || msg.contains("wrong", ignoreCase = true)) {
-                            resources.getString(R.string.kt_password_incorrect)
-                        } else {
-                            null
-                        }
-                        pendingPasswordAction = source to PendingPasswordAction.OPEN
+                    if (source is TextDocumentSource.ArchiveEntry && msg.requestsArchivePassword()) {
+                        viewModel.archivePrompt = ArchivePrompt(
+                            source, PendingPasswordAction.OPEN,
+                            incorrect = fromPasswordPrompt || msg.indicatesWrongPassword()
+                        )
                     } else {
-                        loadError = msg.ifBlank { "Error" }
+                        loadError = documentError(err)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loading = false
+                loadError = documentError(e)
             } finally {
                 passwordChars?.fill('\u0000')
             }
@@ -419,8 +460,7 @@ fun KArchiverTextScreen(
 
     fun finishCloseIfRequested() {
         val session = viewModel.retainedView.takeCloseRequest() ?: return
-        TextSessionStore.remove(session.key)
-        activeSessionKey = null
+        TextSessionStore.release(session)
         ownSession(null)
         onExit()
     }
@@ -430,10 +470,18 @@ fun KArchiverTextScreen(
             if (pending == null) return@collect
             val done = viewModel.saveOperation.consume() ?: return@collect
             val saved = done.session
+            val previous = viewModel.retainedView.session
             val updated = viewModel.retainedView.applyOutcome(done)
             val mine = updated != null
             if (updated != null) {
-                TextSessionStore.put(updated)
+                if (updated.key != saved.key || viewModel.retainedView.closeRequested) {
+                    previous?.let(TextSessionStore::release)
+                }
+                if (done.savedAs != null) {
+                    viewModel.resolvedSource = done.savedAs
+                    if (!updated.format.supportsPreview) viewModel.previewMode = false
+                }
+                if (!viewModel.retainedView.closeRequested) TextSessionStore.publishIfCurrent(updated)
                 currentSession = updated
             }
             done.result.onSuccess {
@@ -441,24 +489,24 @@ fun KArchiverTextScreen(
                     onArchiveSaved()
                 }
                 if (!mine) return@onSuccess
-                passwordError = null
-                snackbar.showSnackbar(done.notice ?: resources.getString(R.string.kt_saved))
-                finishCloseIfRequested()
+                if (viewModel.retainedView.closeRequested) finishCloseIfRequested()
+                else showNotice(done.notice ?: resources.getString(R.string.kt_saved))
             }.onFailure { err ->
                 if (!mine) return@onFailure
+                if (err is OverwriteRequired) {
+                    viewModel.overwriteRequest = err.request
+                    return@onFailure
+                }
                 val msg = err.message.orEmpty()
-                if (msg.contains("password", ignoreCase = true) ||
-                    msg.contains("encrypted", ignoreCase = true)
+                if (done.isArchiveWrite && saved.source is TextDocumentSource.ArchiveEntry &&
+                    msg.requestsArchivePassword()
                 ) {
-                    pendingCloseAfterSave = done.closeAfter
-                    passwordError = if (done.fromPasswordPrompt || msg.contains("incorrect", ignoreCase = true) || msg.contains("wrong", ignoreCase = true)) {
-                        resources.getString(R.string.kt_password_incorrect)
-                    } else {
-                        null
-                    }
-                    pendingPasswordAction = saved.source to PendingPasswordAction.SAVE
+                    viewModel.archivePrompt = ArchivePrompt(
+                        saved.source, PendingPasswordAction.SAVE, done.closeAfter,
+                        incorrect = done.fromPasswordPrompt || msg.indicatesWrongPassword()
+                    )
                 } else {
-                    snackbar.showSnackbar(resources.getString(R.string.kt_save_failed, msg.ifBlank { "Error" }))
+                    showNotice(resources.getString(R.string.kt_save_failed, documentError(err, saved.charsetName)))
                 }
             }
         }
@@ -471,21 +519,12 @@ fun KArchiverTextScreen(
         } else if (viewModel.retainedView.closeRequested) {
             viewModel.consumeInitialPassword()?.fill('\u0000')
             finishCloseIfRequested()
-        } else if (ownedAtEntry?.key == initialSource.sessionKey) {
+        } else if (ownedAtEntry?.key == initialSource.sessionKey ||
+            viewModel.archivePrompt?.target?.sessionKey == initialSource.sessionKey
+        ) {
             viewModel.consumeInitialPassword()?.fill('\u0000')
         } else {
             openSource(initialSource, viewModel.consumeInitialPassword())
-        }
-    }
-
-    DisposableEffect(activeSessionKey) {
-        onDispose {
-            val s = activeSessionKey?.let { TextSessionStore.get(it) } ?: return@onDispose
-            val updated = s.copy(
-                cursorStart = fieldValue.selection.start,
-                cursorEnd = fieldValue.selection.end
-            )
-            TextSessionStore.put(updated)
         }
     }
 
@@ -512,12 +551,24 @@ fun KArchiverTextScreen(
     }
 
     fun updateSessionText(newValue: TextFieldValue, recordUndo: Boolean = true) {
+        // The outgoing BasicTextField deselects when its focus node detaches,
+        // even after ON_DESTROY. Never publish that synthetic change to the next screen.
+        if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         val s = currentSession ?: return
         if (newValue.text == fieldValue.text) {
             fieldValue = newValue
+            val range = newValue.selection
+            if (range.start != s.cursorStart || range.end != s.cursorEnd) {
+                ownSession(s.copy(cursorStart = range.start, cursorEnd = range.end))
+                viewModel.lastUndoEditMillis = 0L
+            }
             return
         }
         if (s.accessMode.isReadOnly) return
+        if (newValue.text.length > MAX_DOCUMENT_BYTES && newValue.text.length > s.text.length) {
+            showNotice(resources.getString(R.string.kt_size_limit))
+            return
+        }
         if (recordUndo) {
             pushUndoPatch(fieldValue, newValue)
         }
@@ -528,7 +579,7 @@ fun KArchiverTextScreen(
             cursorEnd = newValue.selection.end,
             updatedAtMillis = System.currentTimeMillis()
         )
-        TextSessionStore.put(updated)
+        TextSessionStore.publishIfCurrent(updated)
         ownSession(updated)
     }
 
@@ -564,81 +615,85 @@ fun KArchiverTextScreen(
         scrollToOffset(safeSel.start)
     }
 
-    fun performSave(closeAfter: Boolean = false, fromPasswordPrompt: Boolean = false) {
+    fun performSave(
+        closeAfter: Boolean = false,
+        fromPasswordPrompt: Boolean = false,
+        saveAs: SaveAsRequest? = null
+    ) {
         val s = currentSession ?: return
-        val b = backend ?: return
-        if (s.accessMode.isReadOnly) return
-        if (s.source is TextDocumentSource.Scratch) {
-            showSaveAsDialog = true
+        val b = backend ?: run {
+            showNotice(resources.getString(R.string.kt_backend_unavailable))
             return
         }
-        if (saving) return
-        val outText = if (s.lineEnding == LineEnding.CRLF) {
-            s.text.replace("\n", "\r\n")
-        } else {
-            s.text
+        if (transforming || viewModel.saveOperation.isBusy || (saveAs == null && s.accessMode.isReadOnly)) return
+        encodingJob?.cancel()
+        if (saveAs == null && s.source is TextDocumentSource.Scratch) {
+            viewModel.saveAsCloseAfter = closeAfter
+            return
         }
+        // Edits typed after Save should be independently undoable.
+        viewModel.lastUndoEditMillis = 0L
         val started = viewModel.saveOperation.start(
             backend = b,
             session = s,
-            bytes = encodeTextWithBom(outText, s.charsetName, s.hasBom),
-            password = TextSessionStore.passwordCopy(s.key),
+            password = if (saveAs == null) TextSessionStore.passwordCopy(s.key) else null,
             closeAfter = closeAfter,
             fromPasswordPrompt = fromPasswordPrompt,
+            saveAs = saveAs,
             onArchiveSaved = { viewModel.archiveSaved = true }
         )
         if (!started) {
-            scope.launch {
-                snackbar.showSnackbar(
-                    resources.getString(R.string.kt_save_failed, resources.getString(R.string.kt_save_stale_view))
-                )
-            }
+            showNotice(resources.getString(R.string.kt_save_failed, resources.getString(R.string.kt_save_stale_view)))
         }
     }
 
-    fun performSaveAs(dirPath: String, fileName: String, overwrite: Boolean) {
-        val s = currentSession ?: return
-        val b = backend ?: return
-        if (saving) return
-        savingAs = true
-        scope.launch {
-            val outText = if (s.lineEnding == LineEnding.CRLF) s.text.replace("\n", "\r\n") else s.text
-            val bytes = encodeTextWithBom(outText, s.charsetName, s.hasBom)
-            val res = try {
-                b.saveAsLocal(fileName, bytes, dirPath, overwrite = overwrite)
-            } finally {
-                bytes.fill(0)
-            }
-            savingAs = false
-            res.onSuccess { local ->
-                val modMillis = b.getSourceModifiedMillis(local)
-                val updated = s.copy(
-                    baseline = TextSessionStore.newBaseline(local.sessionKey),
-                    key = local.sessionKey,
-                    source = local,
-                    accessMode = local.accessMode,
-                    originalText = s.text,
-                    originalCharsetName = s.charsetName,
-                    originalLineEnding = s.lineEnding,
-                    hasBom = s.hasBom,
-                    format = detectTextFormat(local.displayName),
-                    isEncryptedArchive = false,
-                    sourceModifiedMillis = modMillis
-                )
-                TextSessionStore.remove(s.key)
-                TextSessionStore.put(updated)
-                viewModel.resolvedSource = local
-                activeSessionKey = updated.key
+    fun selectCharset(cs: String) {
+        val snapshot = currentSession ?: return
+        if (viewModel.saveOperation.isBusy) return
+        encodingJob?.cancel()
+        if (snapshot.charsetName.equals(cs, ignoreCase = true)) return
+        if (snapshot.isDirty || snapshot.source is TextDocumentSource.Scratch || backend == null) {
+            if (!snapshot.accessMode.isReadOnly) {
+                val updated = snapshot.copy(charsetName = cs)
+                TextSessionStore.publishIfCurrent(updated)
                 ownSession(updated)
-                snackbar.showSnackbar(resources.getString(R.string.kt_saved))
-            }.onFailure { err ->
-                snackbar.showSnackbar(resources.getString(R.string.kt_save_failed, err.message.orEmpty()))
             }
+            return
+        }
+        encodingJob = scope.launch {
+            val pw = TextSessionStore.passwordCopy(snapshot.key)
+            val result = try {
+                backend.loadDecoded(snapshot.source, pw, charsetOverride = cs)
+            } finally {
+                pw?.fill('\u0000')
+            }
+            // A late reload must never overwrite edits, a later choice, or a save.
+            if (currentSession !== snapshot || viewModel.saveOperation.isBusy) return@launch
+            result.onSuccess { (doc, content) ->
+                val baseline = TextSessionStore.completeLoad(snapshot.key, snapshot.baseline)
+                if (baseline == null) {
+                    showNotice(resources.getString(R.string.kt_changed_loading))
+                    return@onSuccess
+                }
+                val updated = snapshot.copy(
+                    source = doc.source, accessMode = doc.accessMode, baseline = baseline,
+                    sourceModifiedMillis = doc.lastModifiedMillis,
+                    text = content.text, originalText = content.text,
+                    charsetName = cs, originalCharsetName = cs,
+                    lineEnding = doc.lineEnding, originalLineEnding = doc.lineEnding,
+                    hasBom = content.hasUtf8Bom, cursorStart = 0, cursorEnd = 0
+                )
+                undoStack.clear()
+                redoStack.clear()
+                TextSessionStore.publishIfCurrent(updated)
+                ownSession(updated)
+                fieldValue = TextFieldValue(content.text)
+            }.onFailure { showNotice(documentError(it)) }
         }
     }
 
     fun handleBack() {
-        if (saving) return
+        if (transforming || viewModel.saveOperation.isBusy) return
         val s = currentSession
         when {
             viewModel.showSearchBar -> {
@@ -647,10 +702,9 @@ fun KArchiverTextScreen(
             }
             viewModel.previewMode -> viewModel.previewMode = false
             s == null -> onExit()
-            s.isDirty && !s.accessMode.isReadOnly -> showUnsavedDialog = true
+            s.isDirty && !s.accessMode.isReadOnly -> viewModel.showUnsavedDialog = true
             else -> {
-                TextSessionStore.remove(s.key)
-                activeSessionKey = null
+                TextSessionStore.release(s)
                 ownSession(null)
                 onExit()
             }
@@ -660,44 +714,99 @@ fun KArchiverTextScreen(
     BackHandler(onBack = ::handleBack)
 
     val session = currentSession
-    val searchMatches by produceState(
-        initialValue = emptyList<IntRange>(),
-        fieldValue.text,
-        viewModel.searchQuery,
-        viewModel.searchCaseSensitive,
-        viewModel.showSearchBar
-    ) {
-        val q = viewModel.searchQuery
-        val caseSensitive = viewModel.searchCaseSensitive
-        value = if (!viewModel.showSearchBar || q.isEmpty()) {
-            emptyList()
-        } else {
-            withContext(Dispatchers.Default) {
-                val text = fieldValue.text
-                val list = ArrayList<IntRange>()
-                var idx = 0
-                val step = q.length.coerceAtLeast(1)
-                while (idx <= text.length - q.length && list.size < MAX_SEARCH_MATCHES) {
-                    val found = text.indexOf(q, idx, ignoreCase = !caseSensitive)
-                    if (found < 0) break
-                    list.add(found until (found + q.length))
-                    idx = found + step
-                }
-                list
+    // Snapshot the text, query and flags together. produceState may still hold a
+    // previous result during recomposition; never expose its offsets to new text.
+    val request = if (!viewModel.showSearchBar || viewModel.searchQuery.isEmpty()) null else
+        SearchInput(fieldValue.text, viewModel.searchQuery, viewModel.searchCaseSensitive)
+    val completedSearch by produceState<EditorSearch?>(initialValue = null, request) {
+        value = request?.let { withContext(Dispatchers.Default) { EditorSearch.find(it) } }
+    }
+    val search = completedSearch?.takeIf { it.input == request }
+    val selection = fieldValue.selection
+    val currentMatchIdx = remember(search, selection) { search?.rank(selection.min, selection.max) ?: -1 }
+    val markers = search?.markers.orEmpty()
+    val activeMarker = if (currentMatchIdx >= 0) selection.min until selection.max else null
+    val markerIndex = if (activeMarker != null) markers.indexOf(activeMarker) else -1
+    val appendMarker = activeMarker != null && markerIndex < 0
+    var selectFirst by remember { mutableStateOf<SearchInput?>(null) }
+
+    fun showMatch(range: IntRange?) {
+        if (range == null) return
+        updateSessionText(fieldValue.copy(selection = TextRange(range.first, range.last + 1), composition = null))
+        scrollToOffset(range.first)
+    }
+
+    LaunchedEffect(search, selectFirst) {
+        if (search != null && search.input == selectFirst) {
+            selectFirst = null
+            showMatch(search.navigate(0, forward = true))
+        }
+    }
+
+    fun jumpToMatch(forward: Boolean) {
+        val index = search ?: return
+        val from = if (forward) fieldValue.selection.max else fieldValue.selection.min - 1
+        showMatch(index.navigate(from, forward))
+    }
+
+    fun transformDocument(isJson: Boolean = false, edit: suspend (String) -> TextFieldValue) {
+        val snapshot = currentSession ?: return
+        if (snapshot.accessMode.isReadOnly || transforming || viewModel.saveOperation.isBusy) return
+        transforming = true
+        scope.launch {
+            try {
+                val change = withContext(Dispatchers.Default) { edit(snapshot.text) }
+                if (currentSession !== snapshot) return@launch
+                viewModel.lastUndoEditMillis = 0L
+                updateSessionText(change)
+                viewModel.lastUndoEditMillis = 0L
+                scrollToOffset(change.selection.min)
+                if (isJson) showToolsSheet = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isJson) showToolsSheet = false
+                showNotice(
+                    if (isJson && e !is DocumentTooLarge) resources.getString(R.string.kt_json_invalid, documentError(e))
+                    else documentError(e)
+                )
+            } finally {
+                transforming = false
             }
         }
     }
-    val currentMatchIdx = remember(searchMatches, fieldValue.selection) {
-        val sel = fieldValue.selection
-        searchMatches.indexOfFirst { it.first == sel.min && (it.last + 1) == sel.max }
+
+    fun changeJson(pretty: Boolean) = transformDocument(isJson = true) { text ->
+        val changed = if (pretty) JsonTools.format(text) else JsonTools.minify(text)
+        TextFieldValue(changed.getOrThrow(), TextRange(0))
     }
 
-    fun jumpToMatch(targetIdx: Int) {
-        if (searchMatches.isEmpty()) return
-        val wrapped = ((targetIdx % searchMatches.size) + searchMatches.size) % searchMatches.size
-        val range = searchMatches[wrapped]
-        fieldValue = fieldValue.copy(selection = TextRange(range.first, range.last + 1))
-        scrollToOffset(range.first)
+    fun replaceText(all: Boolean) {
+        val index = search ?: return
+        if (index.input.text != fieldValue.text || index.input.query != viewModel.searchQuery ||
+            index.input.caseSensitive != viewModel.searchCaseSensitive
+        ) return
+        val start = fieldValue.selection.min
+        val end = fieldValue.selection.max
+        if (!all && index.rank(start, end) < 0) {
+            jumpToMatch(forward = true)
+            return
+        }
+        val replacement = viewModel.replaceQuery
+        transformDocument { text ->
+            if (all) {
+                TextFieldValue(index.replaceAll(replacement), TextRange(0))
+            } else {
+                if (text.length.toLong() - (end - start) + replacement.length > MAX_DOCUMENT_BYTES) {
+                    throw DocumentTooLarge()
+                }
+                val next = text.replaceRange(start, end, replacement)
+                val after = start + replacement.length
+                val nextMatch = EditorSearch.find(index.input.copy(text = next)).navigate(after, forward = true)
+                val range = nextMatch?.let { TextRange(it.first, it.last + 1) } ?: TextRange(after)
+                TextFieldValue(next, range)
+            }
+        }
     }
 
     val bandColor by animateColorAsState(
@@ -728,7 +837,7 @@ fun KArchiverTextScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = ::handleBack) {
-                        Icon(KtIcons.ArrowBack, contentDescription = null)
+                        Icon(KtIcons.ArrowBack, contentDescription = stringResource(R.string.kt_back))
                     }
                     Column(
                         modifier = Modifier
@@ -777,7 +886,7 @@ fun KArchiverTextScreen(
                     }
 
                     if (session != null) {
-                        if (!viewModel.previewMode && !session.accessMode.isReadOnly && !showSymbolBar) {
+                        if (!viewModel.previewMode && !session.accessMode.isReadOnly && !showSymbolBar && !narrowHeader) {
                             IconButton(
                                 onClick = ::performUndo,
                                 enabled = undoStack.isNotEmpty()
@@ -837,84 +946,32 @@ fun KArchiverTextScreen(
 
                 AnimatedVisibility(
                     visible = session != null && viewModel.showSearchBar && !viewModel.previewMode,
-                    enter = expandVertically(tween(150)) + fadeIn(tween(120)),
-                    exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+                    enter = if (appearance.microAnimations) expandVertically(tween(150)) + fadeIn(tween(120)) else EnterTransition.None,
+                    exit = if (appearance.microAnimations) shrinkVertically(tween(140)) + fadeOut(tween(100)) else ExitTransition.None
                 ) {
                     FindReplaceBar(
                         query = viewModel.searchQuery,
                         onQueryChange = { q ->
                             viewModel.searchQuery = q
-                            if (q.isNotEmpty()) {
-                                val idx = fieldValue.text.indexOf(q, 0, ignoreCase = !viewModel.searchCaseSensitive)
-                                if (idx >= 0) {
-                                    fieldValue = fieldValue.copy(selection = TextRange(idx, idx + q.length))
-                                    scrollToOffset(idx)
-                                }
+                            selectFirst = q.takeIf { it.isNotEmpty() }?.let {
+                                SearchInput(fieldValue.text, it, viewModel.searchCaseSensitive)
                             }
                         },
                         replaceQuery = viewModel.replaceQuery,
                         onReplaceChange = { viewModel.replaceQuery = it },
                         caseSensitive = viewModel.searchCaseSensitive,
-                        onToggleCase = { viewModel.searchCaseSensitive = !viewModel.searchCaseSensitive },
+                        onToggleCase = {
+                            viewModel.searchCaseSensitive = !viewModel.searchCaseSensitive
+                            selectFirst = request?.copy(caseSensitive = viewModel.searchCaseSensitive)
+                        },
                         showReplace = viewModel.showReplaceRow && session?.accessMode?.isReadOnly != true,
                         onToggleReplace = { viewModel.showReplaceRow = !viewModel.showReplaceRow },
-                        matchCount = searchMatches.size,
+                        matchCount = search?.count ?: 0,
                         currentMatchIndex = currentMatchIdx,
-                        onFindPrev = {
-                            val prev = if (currentMatchIdx >= 0) currentMatchIdx - 1 else searchMatches.lastIndex
-                            jumpToMatch(prev)
-                        },
-                        onFindNext = {
-                            val next = if (currentMatchIdx >= 0) currentMatchIdx + 1 else 0
-                            jumpToMatch(next)
-                        },
-                        onReplaceOne = {
-                            val q = viewModel.searchQuery
-                            val rep = viewModel.replaceQuery
-                            if (q.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
-                                val selStart = fieldValue.selection.min
-                                val selEnd = fieldValue.selection.max
-                                val selected = fieldValue.text.substring(selStart, selEnd)
-                                if (selected.equals(q, ignoreCase = !viewModel.searchCaseSensitive)) {
-                                    val nextText = fieldValue.text.replaceRange(selStart, selEnd, rep)
-                                    val afterOffset = selStart + rep.length
-                                    val nextMatch = nextText.indexOf(
-                                        q,
-                                        afterOffset,
-                                        ignoreCase = !viewModel.searchCaseSensitive
-                                    ).takeIf { it >= 0 } ?: nextText.indexOf(
-                                        q,
-                                        0,
-                                        ignoreCase = !viewModel.searchCaseSensitive
-                                    )
-                                    val nextRange = if (nextMatch >= 0) {
-                                        TextRange(nextMatch, nextMatch + q.length)
-                                    } else {
-                                        TextRange(afterOffset)
-                                    }
-                                    updateSessionText(TextFieldValue(nextText, nextRange))
-                                    if (nextMatch >= 0) {
-                                        scrollToOffset(nextMatch)
-                                    }
-                                } else if (searchMatches.isNotEmpty()) {
-                                    jumpToMatch(0)
-                                }
-                            }
-                        },
-                        onReplaceAll = {
-                            val q = viewModel.searchQuery
-                            val rep = viewModel.replaceQuery
-                            if (q.isNotEmpty() && session != null && !session.accessMode.isReadOnly) {
-                                val nextText = fieldValue.text.replace(
-                                    q,
-                                    rep,
-                                    ignoreCase = !viewModel.searchCaseSensitive
-                                )
-                                if (nextText != fieldValue.text) {
-                                    updateSessionText(TextFieldValue(nextText, TextRange(0)))
-                                }
-                            }
-                        },
+                        onFindPrev = { jumpToMatch(forward = false) },
+                        onFindNext = { jumpToMatch(forward = true) },
+                        onReplaceOne = { replaceText(all = false) },
+                        onReplaceAll = { replaceText(all = true) },
                         onClose = {
                             viewModel.showSearchBar = false
                             viewModel.showReplaceRow = false
@@ -938,8 +995,8 @@ fun KArchiverTextScreen(
             ) {
                 Surface(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = maxContentWidth),
+                        .widthIn(max = maxContentWidth)
+                        .fillMaxSize(),
                     shape = RoundedCornerShape(topStart = TopCornerRadius, topEnd = TopCornerRadius),
                     color = colors.surface
                 ) {
@@ -977,7 +1034,8 @@ fun KArchiverTextScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(
-                                        onClick = { showSaveAsDialog = true },
+                                        onClick = { viewModel.saveAsCloseAfter = false },
+                                        enabled = !saving,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                     ) {
                                         Text(stringResource(R.string.kt_save_as))
@@ -1022,18 +1080,10 @@ fun KArchiverTextScreen(
                                         format = session.format,
                                         modifier = Modifier.fillMaxSize(),
                                         onFormatJson = if (session.format == TextFormat.JSON && !session.accessMode.isReadOnly) {
-                                            {
-                                                JsonTools.format(fieldValue.text).onSuccess { formatted ->
-                                                    updateSessionText(TextFieldValue(formatted, TextRange(0)))
-                                                }
-                                            }
+                                            { changeJson(pretty = true) }
                                         } else null,
                                         onMinifyJson = if (session.format == TextFormat.JSON && !session.accessMode.isReadOnly) {
-                                            {
-                                                JsonTools.minify(fieldValue.text).onSuccess { minified ->
-                                                    updateSessionText(TextFieldValue(minified, TextRange(0)))
-                                                }
-                                            }
+                                            { changeJson(pretty = false) }
                                         } else null
                                     )
                                 }
@@ -1049,11 +1099,12 @@ fun KArchiverTextScreen(
                                         fontSizeSp = fontSizeSp,
                                         searchQuery = if (viewModel.showSearchBar) viewModel.searchQuery else "",
                                         searchCaseSensitive = viewModel.searchCaseSensitive,
-                                        searchMatches = if (viewModel.showSearchBar) searchMatches else emptyList(),
-                                        currentMatchIndex = if (viewModel.showSearchBar) currentMatchIdx else -1,
+                                        searchMatches = if (appendMarker) markers + listOfNotNull(activeMarker) else markers,
+                                        currentMatchIndex = if (appendMarker) markers.size else markerIndex,
                                         vScroll = editorVScroll,
                                         hScroll = editorHScroll,
                                         textLayoutResult = textLayoutResult,
+                                        caretBounds = { textLayoutResult?.caretFor(fieldValue) },
                                         onTextLayout = { textLayoutResult = it }
                                     )
                                 }
@@ -1113,7 +1164,7 @@ fun KArchiverTextScreen(
                                                 )
                                             },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(34.dp)
+                                            modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text(
                                                 text = if (sym == "  ") "Tab" else sym,
@@ -1131,16 +1182,18 @@ fun KArchiverTextScreen(
         }
     }
 
-    val pendingPw = pendingPasswordAction
+    val pendingPw = viewModel.archivePrompt
     if (pendingPw != null) {
         val (target, action) = pendingPw
+        val passwordState = remember(pendingPw) { TextFieldState() }
+        val passwordError = if (pendingPw.incorrect) stringResource(R.string.kt_password_incorrect) else null
+        fun dismissPrompt() {
+            viewModel.archivePrompt = null
+            passwordState.edit { replace(0, length, "") }
+            if (session == null) onExit()
+        }
         AlertDialog(
-            onDismissRequest = {
-                pendingPasswordAction = null
-                passwordError = null
-                passwordState.edit { replace(0, length, "") }
-                if (session == null) onExit()
-            },
+            onDismissRequest = ::dismissPrompt,
             icon = { Icon(KtIcons.Lock, contentDescription = null) },
             title = { Text(stringResource(R.string.kt_password_title)) },
             text = {
@@ -1158,14 +1211,13 @@ fun KArchiverTextScreen(
                         val seq = passwordState.text
                         val chars = CharArray(seq.length) { i -> seq[i] }
                         passwordState.edit { replace(0, length, "") }
-                        pendingPasswordAction = null
-                        passwordError = null
+                        viewModel.archivePrompt = null
                         when (action) {
                             PendingPasswordAction.OPEN -> openSource(target, chars, forceReload = true, fromPasswordPrompt = true)
                             PendingPasswordAction.SAVE -> {
                                 TextSessionStore.setPassword(target.sessionKey, chars)
                                 chars.fill('\u0000')
-                                performSave(closeAfter = pendingCloseAfterSave, fromPasswordPrompt = true)
+                                performSave(closeAfter = pendingPw.closeAfter, fromPasswordPrompt = true)
                             }
                         }
                     }
@@ -1174,29 +1226,22 @@ fun KArchiverTextScreen(
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        passwordState.edit { replace(0, length, "") }
-                        pendingPasswordAction = null
-                        passwordError = null
-                        if (session == null) onExit()
-                    }
-                ) {
+                TextButton(onClick = ::dismissPrompt) {
                     Text(stringResource(R.string.kt_cancel))
                 }
             }
         )
     }
 
-    if (showUnsavedDialog && session != null) {
+    if (viewModel.showUnsavedDialog && session != null) {
         AlertDialog(
-            onDismissRequest = { showUnsavedDialog = false },
+            onDismissRequest = { viewModel.showUnsavedDialog = false },
             title = { Text(stringResource(R.string.kt_unsaved_title)) },
             text = { Text(stringResource(R.string.kt_unsaved_message)) },
             confirmButton = {
                 FilledTonalButton(
                     onClick = {
-                        showUnsavedDialog = false
+                        viewModel.showUnsavedDialog = false
                         performSave(closeAfter = true)
                     }
                 ) {
@@ -1207,9 +1252,8 @@ fun KArchiverTextScreen(
                 Row {
                     TextButton(
                         onClick = {
-                            showUnsavedDialog = false
-                            TextSessionStore.remove(session.key)
-                            activeSessionKey = null
+                            viewModel.showUnsavedDialog = false
+                            TextSessionStore.release(session)
                             ownSession(null)
                             onExit()
                         }
@@ -1217,7 +1261,7 @@ fun KArchiverTextScreen(
                         Text(stringResource(R.string.kt_discard))
                     }
                     TextButton(
-                        onClick = { showUnsavedDialog = false }
+                        onClick = { viewModel.showUnsavedDialog = false }
                     ) {
                         Text(stringResource(R.string.kt_cancel))
                     }
@@ -1229,6 +1273,8 @@ fun KArchiverTextScreen(
     if (showToolsSheet && session != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
         val linesCount = remember(fieldValue.text) { fieldValue.text.count { it == '\n' } + 1 }
+        // Count Unicode code points, not UTF-16 storage units (e.g. one emoji ≠ two).
+        val charsCount = remember(fieldValue.text) { fieldValue.text.codePointCount(0, fieldValue.text.length) }
         val wordsCount = remember(fieldValue.text) {
             var count = 0
             var inWord = false
@@ -1267,9 +1313,22 @@ fun KArchiverTextScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(stringResource(R.string.kt_stats), style = MaterialTheme.typography.labelLarge, color = colors.primary)
                             Text(
-                                text = stringResource(R.string.kt_stats_summary, linesCount, wordsCount, fieldValue.text.length),
+                                text = stringResource(R.string.kt_stats_summary, linesCount, wordsCount, charsCount),
                                 style = MaterialTheme.typography.bodyMedium
                             )
+                        }
+                    }
+                }
+
+                if (narrowHeader && !showSymbolBar && !session.accessMode.isReadOnly) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = ::performUndo, enabled = undoStack.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.kt_undo))
+                            }
+                            OutlinedButton(onClick = ::performRedo, enabled = redoStack.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.kt_redo))
+                            }
                         }
                     }
                 }
@@ -1278,27 +1337,15 @@ fun KArchiverTextScreen(
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(
-                                onClick = {
-                                    JsonTools.format(fieldValue.text).onSuccess {
-                                        updateSessionText(TextFieldValue(it, TextRange(0)))
-                                        showToolsSheet = false
-                                    }.onFailure { e ->
-                                        scope.launch { snackbar.showSnackbar(resources.getString(R.string.kt_json_invalid, e.message.orEmpty())) }
-                                    }
-                                },
+                                onClick = { changeJson(pretty = true) },
+                                enabled = !saving,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(stringResource(R.string.kt_json_format))
                             }
                             OutlinedButton(
-                                onClick = {
-                                    JsonTools.minify(fieldValue.text).onSuccess {
-                                        updateSessionText(TextFieldValue(it, TextRange(0)))
-                                        showToolsSheet = false
-                                    }.onFailure { e ->
-                                        scope.launch { snackbar.showSnackbar(resources.getString(R.string.kt_json_invalid, e.message.orEmpty())) }
-                                    }
-                                },
+                                onClick = { changeJson(pretty = false) },
+                                enabled = !saving,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(stringResource(R.string.kt_json_minify))
@@ -1314,7 +1361,7 @@ fun KArchiverTextScreen(
                                 selected = session.format == fmt,
                                 onClick = {
                                     val updated = session.copy(format = fmt)
-                                    TextSessionStore.put(updated)
+                                    TextSessionStore.publishIfCurrent(updated)
                                     ownSession(updated)
                                     if (!fmt.supportsPreview && viewModel.previewMode) {
                                         viewModel.previewMode = false
@@ -1345,7 +1392,7 @@ fun KArchiverTextScreen(
                                 scope.launch {
                                     sheetState.hide()
                                     showToolsSheet = false
-                                    showSaveAsDialog = true
+                                    if (!viewModel.saveOperation.isBusy) viewModel.saveAsCloseAfter = false
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -1358,25 +1405,25 @@ fun KArchiverTextScreen(
                 item {
                     ToolSwitchRow(stringResource(R.string.kt_line_numbers), showLineNumbers) {
                         showLineNumbers = it
-                        prefs.edit().putBoolean(PREF_LINE_NUMBERS, it).apply()
+                        prefs.edit { putBoolean(PREF_LINE_NUMBERS, it) }
                     }
                 }
                 item {
                     ToolSwitchRow(stringResource(R.string.kt_word_wrap), wordWrap) {
                         wordWrap = it
-                        prefs.edit().putBoolean(PREF_WORD_WRAP, it).apply()
+                        prefs.edit { putBoolean(PREF_WORD_WRAP, it) }
                     }
                 }
                 item {
                     ToolSwitchRow(stringResource(R.string.kt_symbol_bar), showSymbolBar) {
                         showSymbolBar = it
-                        prefs.edit().putBoolean(PREF_SYMBOL_BAR, it).apply()
+                        prefs.edit { putBoolean(PREF_SYMBOL_BAR, it) }
                     }
                 }
                 item {
                     ToolSwitchRow(stringResource(R.string.kt_monospace), monospace) {
                         monospace = it
-                        prefs.edit().putBoolean(PREF_MONOSPACE, it).apply()
+                        prefs.edit { putBoolean(PREF_MONOSPACE, it) }
                     }
                 }
 
@@ -1387,7 +1434,7 @@ fun KArchiverTextScreen(
                             value = fontSizeSp,
                             onValueChange = {
                                 fontSizeSp = it
-                                prefs.edit().putFloat(PREF_FONT_SIZE, it).apply()
+                                prefs.edit { putFloat(PREF_FONT_SIZE, it) }
                             },
                             valueRange = 11f..22f,
                             steps = 10
@@ -1397,58 +1444,22 @@ fun KArchiverTextScreen(
 
                 item {
                     Text(stringResource(R.string.kt_encoding), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        stringResource(
+                            if (session.isDirty || session.source is TextDocumentSource.Scratch) R.string.kt_encoding_save
+                            else R.string.kt_encoding_open
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
                 }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("UTF-8", "UTF-16LE", "Windows-1251", "ISO-8859-1")) { cs ->
+                        items(listOf("UTF-8", "UTF-16LE", "UTF-16BE", "Windows-1251", "ISO-8859-1")) { cs ->
                             FilterChip(
                                 selected = session.charsetName.equals(cs, ignoreCase = true),
-                                onClick = {
-                                    if (!session.isDirty && session.source !is TextDocumentSource.Scratch && backend != null) {
-                                        scope.launch {
-                                            val pw = TextSessionStore.passwordCopy(session.key)
-                                            val res = try {
-                                                backend.loadDocument(session.source, pw)
-                                            } finally {
-                                                pw?.fill('\u0000')
-                                            }
-                                            res.onSuccess { doc ->
-                                                val reDecoded = try {
-                                                    val charset = runCatching { Charset.forName(cs) }.getOrElse { Charsets.UTF_8 }
-                                                    val bomOffset = if (cs.equals(doc.charsetName, ignoreCase = true)) {
-                                                        doc.bomLength.coerceIn(0, doc.bytes.size)
-                                                    } else {
-                                                        0
-                                                    }
-                                                    String(doc.bytes, bomOffset, doc.bytes.size - bomOffset, charset)
-                                                        .replace("\r\n", "\n")
-                                                } finally {
-                                                    doc.bytes.fill(0)
-                                                }
-                                                val updated = session.copy(
-                                                    text = reDecoded,
-                                                    originalText = reDecoded,
-                                                    charsetName = cs,
-                                                    originalCharsetName = cs,
-                                                    hasBom = doc.bomLength > 0 && cs.equals(doc.charsetName, ignoreCase = true),
-                                                    cursorStart = 0,
-                                                    cursorEnd = 0
-                                                )
-                                                undoStack.clear()
-                                                redoStack.clear()
-                                                TextSessionStore.put(updated)
-                                                ownSession(updated)
-                                                fieldValue = TextFieldValue(reDecoded)
-                                            }.onFailure { err ->
-                                                snackbar.showSnackbar(err.message ?: "Error")
-                                            }
-                                        }
-                                    } else if (!session.accessMode.isReadOnly) {
-                                        val updated = session.copy(charsetName = cs)
-                                        TextSessionStore.put(updated)
-                                        ownSession(updated)
-                                    }
-                                },
+                                enabled = !saving,
+                                onClick = { selectCharset(cs) },
                                 label = { Text(cs) }
                             )
                         }
@@ -1467,7 +1478,7 @@ fun KArchiverTextScreen(
                                 onClick = {
                                     if (!session.accessMode.isReadOnly) {
                                         val updated = session.copy(lineEnding = le)
-                                        TextSessionStore.put(updated)
+                                        TextSessionStore.publishIfCurrent(updated)
                                         ownSession(updated)
                                     }
                                 },
@@ -1506,7 +1517,7 @@ fun KArchiverTextScreen(
                             if (text[offset] == '\n') curLine++
                             offset++
                         }
-                        fieldValue = fieldValue.copy(selection = TextRange(offset))
+                        updateSessionText(fieldValue.copy(selection = TextRange(offset)))
                         scrollToOffset(offset)
                         showGoToLineDialog = false
                     }
@@ -1522,57 +1533,54 @@ fun KArchiverTextScreen(
         )
     }
 
-    if (showSaveAsDialog && backend != null && session != null) {
-        val startDir = remember { Environment.getExternalStorageDirectory().absolutePath }
+    val saveAsCloseAfter = viewModel.saveAsCloseAfter
+    if (saveAsCloseAfter != null && backend != null && session != null) {
+        val startDir = remember(session.source) {
+            (session.source as? TextDocumentSource.LocalFile)?.path
+                ?.takeIf { !session.accessMode.isReadOnly }
+                ?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
+                ?: Environment.getExternalStorageDirectory().absolutePath
+        }
         KArchiverFolderPickerDialog(
             startPath = startDir,
             title = stringResource(R.string.kt_select_folder),
             confirmLabel = stringResource(R.string.kt_save),
             cancelLabel = stringResource(R.string.kt_cancel),
             emptyLabel = stringResource(R.string.kt_empty_dir),
-            upContentDescription = null,
+            upContentDescription = stringResource(R.string.kt_parent_folder),
             initialFileName = session.source.displayName,
             fileNameLabel = stringResource(R.string.kt_file_name),
             listSubfolders = { path ->
-                backend.listDirectory(path).getOrNull()?.second
-                    ?.filter { it.isDirectory }
-                    ?.map { FolderPickerItem(it.path, it.name) }
-                    ?: emptyList()
+                backend.listDirectory(path).getOrThrow().second
+                    .filter { it.isDirectory && it.path != path }
+                    .map { FolderPickerItem(it.path, it.name) }
             },
-            onDismiss = { showSaveAsDialog = false },
+            onDismiss = { viewModel.saveAsCloseAfter = null },
             onPick = { dirPath, fileName ->
-                showSaveAsDialog = false
-                scope.launch {
-                    val exists = backend.checkLocalFileExists(dirPath, fileName)
-                    if (exists) {
-                        pendingOverwrite = dirPath to fileName
-                    } else {
-                        performSaveAs(dirPath, fileName, overwrite = false)
-                    }
-                }
+                viewModel.saveAsCloseAfter = null
+                performSave(saveAs = SaveAsRequest(dirPath, fileName, saveAsCloseAfter))
             }
         )
     }
 
-    val overwriteTarget = pendingOverwrite
+    val overwriteTarget = viewModel.overwriteRequest
     if (overwriteTarget != null) {
-        val (dirPath, fileName) = overwriteTarget
         AlertDialog(
-            onDismissRequest = { pendingOverwrite = null },
+            onDismissRequest = { viewModel.overwriteRequest = null },
             title = { Text(stringResource(R.string.kt_overwrite_title)) },
-            text = { Text(stringResource(R.string.kt_overwrite_message, fileName)) },
+            text = { Text(stringResource(R.string.kt_overwrite_message, overwriteTarget.fileName)) },
             confirmButton = {
                 FilledTonalButton(
                     onClick = {
-                        pendingOverwrite = null
-                        performSaveAs(dirPath, fileName, overwrite = true)
+                        viewModel.overwriteRequest = null
+                        performSave(saveAs = overwriteTarget)
                     }
                 ) {
                     Text(stringResource(R.string.kt_overwrite))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingOverwrite = null }) {
+                TextButton(onClick = { viewModel.overwriteRequest = null }) {
                     Text(stringResource(R.string.kt_cancel))
                 }
             }
@@ -1597,6 +1605,7 @@ private fun EditorCanvas(
     vScroll: ScrollState,
     hScroll: ScrollState,
     textLayoutResult: TextLayoutResult?,
+    caretBounds: () -> Rect?,
     onTextLayout: (TextLayoutResult) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1610,17 +1619,18 @@ private fun EditorCanvas(
         color = colors.onSurface
     )
 
-    var pressedScroll by remember { mutableIntStateOf(-1) }
-    var restoreTarget by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(restoreTarget) {
-        val target = restoreTarget
-        if (target >= 0) {
-            repeat(12) {
-                withFrameNanos { }
-                if (vScroll.value != target) vScroll.scrollTo(target.coerceAtMost(vScroll.maxValue))
-            }
-            restoreTarget = -1
+    val selectionRequester = remember { BringIntoViewRequester() }
+    var movement by remember { mutableStateOf<SelectionMove?>(null) }
+    LaunchedEffect(movement, value.selection, value.text) {
+        val move = movement ?: return@LaunchedEffect
+        val layout = textLayoutResult
+        if (move.range != value.selection || layout == null || layout.layoutInput.text.text != value.text) {
+            movement = null // Do not replay a previous drag when search or undo changes the selection.
+            return@LaunchedEffect
         }
+        selectionRequester.bringIntoView(
+            move.revealBounds(layout.getCursorRect(move.offset), vScroll.viewportSize)
+        )
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val minFieldHeight = (maxHeight - 24.dp).coerceAtLeast(120.dp)
@@ -1628,14 +1638,6 @@ private fun EditorCanvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type == PointerEventType.Press) pressedScroll = vScroll.value
-                        }
-                    }
-                }
                 .verticalScroll(vScroll)
                 .padding(vertical = 12.dp)
         ) {
@@ -1661,15 +1663,18 @@ private fun EditorCanvas(
                 .let { if (wordWrap) it else it.horizontalScroll(hScroll) }
             BasicTextField(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { next ->
+                    movement = SelectionMove.between(value, next)
+                    onValueChange(next)
+                },
                 readOnly = readOnly,
                 textStyle = textStyle,
                 cursorBrush = SolidColor(colors.primary),
                 visualTransformation = visual,
                 onTextLayout = onTextLayout,
-                modifier = fieldModifier.onFocusChanged { state ->
-                    if (state.isFocused && pressedScroll >= 0) restoreTarget = pressedScroll
-                }
+                modifier = fieldModifier
+                    .bringIntoViewRequester(selectionRequester)
+                    .editorCaret(caretBounds)
             )
         }
         KtSmartEditorScrollbar(
@@ -1733,164 +1738,144 @@ private fun FindReplaceBar(
     readOnly: Boolean
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+    val animated = LocalTextAppearance.current.microAnimations
+    val findHint = stringResource(R.string.kt_find_hint)
+    val caseHint = stringResource(R.string.kt_case_sensitive)
+    val replaceHint = stringResource(R.string.kt_show_replace)
+    val controls: @Composable () -> Unit = {
+        IconToggleButton(
+            checked = caseSensitive,
+            onCheckedChange = { onToggleCase() },
+            modifier = Modifier.semantics { contentDescription = caseHint }
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = colors.surfaceContainerHigh,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
+                shape = RoundedCornerShape(8.dp),
+                color = if (caseSensitive) colors.secondaryContainer else colors.surface.copy(alpha = 0f)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.kt_find_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurfaceVariant
-                                )
-                            }
-                            inner()
-                        }
-                    )
-                    if (query.isNotEmpty()) {
-                        val displayIdx = if (matchCount == 0) 0 else if (currentMatchIndex >= 0) currentMatchIndex + 1 else 0
-                        Text(
-                            text = "$displayIdx/$matchCount",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (matchCount == 0) colors.error else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
-                    }
+                Text(
+                    text = "Aa",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (caseSensitive) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+        IconButton(onClick = onFindPrev, enabled = matchCount > 0) {
+            Icon(KtIcons.KeyboardArrowUp, contentDescription = stringResource(R.string.kt_find_prev))
+        }
+        IconButton(onClick = onFindNext, enabled = matchCount > 0) {
+            Icon(KtIcons.KeyboardArrowDown, contentDescription = stringResource(R.string.kt_find_next))
+        }
+        if (!readOnly) {
+            IconToggleButton(
+                checked = showReplace,
+                onCheckedChange = { onToggleReplace() },
+                modifier = Modifier.semantics { contentDescription = replaceHint }
+            ) {
+                Icon(KtIcons.FindReplace, contentDescription = null, tint = if (showReplace) colors.primary else colors.onSurfaceVariant)
+            }
+        }
+        IconButton(onClick = onClose) {
+            Icon(KtIcons.Close, contentDescription = stringResource(R.string.kt_close_find))
+        }
+    }
+    val counter = if (query.isEmpty()) null else "${currentMatchIndex + 1}/$matchCount"
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 460.dp) {
+                Column {
+                    SearchTextField(query, onQueryChange, findHint, counter, onFindNext, Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) { controls() }
                 }
-            }
-            IconButton(
-                onClick = onToggleCase,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (caseSensitive) colors.secondaryContainer else colors.surface.copy(alpha = 0f)
-                ) {
-                    Text(
-                        text = "Aa",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (caseSensitive) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SearchTextField(query, onQueryChange, findHint, counter, onFindNext, Modifier.weight(1f))
+                    controls()
                 }
-            }
-            IconButton(
-                onClick = onFindPrev,
-                enabled = matchCount > 0,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(KtIcons.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(20.dp))
-            }
-            IconButton(
-                onClick = onFindNext,
-                enabled = matchCount > 0,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(KtIcons.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(20.dp))
-            }
-            if (!readOnly) {
-                IconButton(
-                    onClick = onToggleReplace,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        KtIcons.FindReplace,
-                        contentDescription = null,
-                        tint = if (showReplace) colors.primary else colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(KtIcons.Close, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
         AnimatedVisibility(
             visible = showReplace && !readOnly,
-            enter = expandVertically(tween(150)) + fadeIn(tween(120)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+            enter = if (animated) expandVertically(tween(150)) + fadeIn(tween(120)) else EnterTransition.None,
+            exit = if (animated) shrinkVertically(tween(140)) + fadeOut(tween(100)) else ExitTransition.None
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceContainerHigh,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        BasicTextField(
-                            value = replaceQuery,
-                            onValueChange = onReplaceChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                            cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier.fillMaxWidth(),
-                            decorationBox = { inner ->
-                                if (replaceQuery.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.kt_replace_hint),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.onSurfaceVariant
-                                    )
-                                }
-                                inner()
-                            }
-                        )
-                    }
-                }
+                SearchTextField(
+                    replaceQuery, onReplaceChange, stringResource(R.string.kt_replace_hint),
+                    null, onReplaceOne, Modifier.weight(1f)
+                )
                 TextButton(
                     onClick = onReplaceOne,
                     enabled = matchCount > 0,
                     contentPadding = PaddingValues(horizontal = 10.dp)
-                ) {
-                    Text(stringResource(R.string.kt_replace))
-                }
+                ) { Text(stringResource(R.string.kt_replace)) }
                 TextButton(
                     onClick = onReplaceAll,
                     enabled = matchCount > 0,
                     contentPadding = PaddingValues(horizontal = 10.dp)
-                ) {
-                    Text(stringResource(R.string.kt_replace_all))
+                ) { Text(stringResource(R.string.kt_replace_all)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    hint: String,
+    counter: String?,
+    onSubmit: () -> Unit,
+    modifier: Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                modifier = Modifier.weight(1f).semantics { contentDescription = hint },
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(
+                                hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        inner()
+                    }
                 }
+            )
+            if (counter != null) {
+                Text(
+                    counter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (counter == "0/0") colors.error else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp),
+                    maxLines = 1
+                )
             }
         }
     }
@@ -1905,12 +1890,13 @@ private fun ToolSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

@@ -351,4 +351,22 @@ class TextSaveLifecycleTest {
         assertEquals("late input", retained.session!!.text)
         assertTrue(retained.session!!.isDirty)
     }
+
+    @Test
+    fun saveAndCloseKeepsNewerEditsOpen() {
+        val backend = SyntheticBackend("base").apply { gate = CompletableDeferred() }
+        val op = TextSaveOperation(scope)
+        val retained = RetainedEditorView()
+        val view = session("saved snapshot", TextSessionStore.newBaseline(key))
+        retained.publish(view)
+        assertTrue(op.start(backend, view, view.text.toByteArray(), null, closeAfter = true))
+        runBlocking { withTimeout(5_000) { backend.saveStarted.await() } }
+        retained.publish(view.copy(text = "newer draft"))
+        backend.gate!!.complete(Unit)
+        val updated = retained.applyOutcome(awaitOutcome(op))!!
+        assertArrayEquals("saved snapshot".toByteArray(), backend.bytes)
+        assertEquals("newer draft", updated.text)
+        assertTrue(updated.isDirty)
+        assertFalse("a save of older bytes cannot close a newer draft", retained.closeRequested)
+    }
 }

@@ -53,4 +53,24 @@
     <string name="kt_overwrite_title">覆盖文件？</string>
     <string name="kt_overwrite_message">已存在名为“%1$s”的文件。是否覆盖？</string>
     <string name="kt_overwrite">覆盖</string>
+    <string name="kt_size_limit">此更改将超过编辑器的 2 MiB 限制。未替换原文。</string>
+    <string name="kt_save_conflict">文件已更改、正忙或在其他窗口中有未保存的编辑。请用其他名称保存副本。</string>
+    <string name="kt_encode_failed">部分字符无法以 %1$s 保存。请检查文本或选择 UTF-8。</string>
+    <string name="kt_decode_failed">此编码无法无损读取文件。</string>
+    <string name="kt_changed_loading">文档在加载时已更改。请重新打开以查看最新版本。</string>
+    <string name="kt_io_error">文件操作失败</string>
+    <string name="kt_encoding_fallback">文件不是有效的 UTF-8。已用 %1$s 打开以保留字节，请在编辑器工具中检查编码。</string>
+    <string name="kt_back">返回</string>
+    <string name="kt_parent_folder">前往上级文件夹</string>
+    <string name="kt_folder_failed">无法打开此文件夹。请检查访问权限或选择其他文件夹。</string>
+    <string name="kt_retry">重试</string>
+    <string name="kt_case_sensitive">区分大小写</string>
+    <string name="kt_find_prev">上一个匹配项</string>
+    <string name="kt_find_next">下一个匹配项</string>
+    <string name="kt_close_find">关闭搜索</string>
+    <string name="kt_show_replace">显示替换字段</string>
+    <string name="kt_preview_limit">格式化预览超过 2 MiB。正在显示原文。</string>
+    <string name="kt_encoding_open">选择其他编码将重新打开文件。</string>
+    <string name="kt_encoding_save">选择下次保存使用的编码。</string>
+    <string name="kt_backend_unavailable">文件服务不可用。请从 KArchiver 重新打开文档。</string>
 </resources>

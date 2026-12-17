@@ -2,6 +2,8 @@ package com.kerneldroid.karchiver.text.api
 
 import android.content.Context
 import android.content.Intent
+import java.nio.CharBuffer
+import java.nio.charset.Charset
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,21 +158,28 @@ data class TextEditorSession(
             lineEnding != originalLineEnding
 }
 
+/**
+ * Do not silently turn an unsupported character into '?' or substitute UTF-8
+ * for a misspelled charset. The editor reports the error and retains the draft.
+ */
 fun encodeTextWithBom(text: String, charsetName: String, hasBom: Boolean): ByteArray {
-    val charset = runCatching { java.nio.charset.Charset.forName(charsetName) }.getOrElse { Charsets.UTF_8 }
-    val body = text.toByteArray(charset)
+    val charset = Charset.forName(charsetName)
+    val body = charset.newEncoder().encode(CharBuffer.wrap(text))
     val bom: ByteArray? = when {
-        charsetName.equals("UTF-16LE", ignoreCase = true) -> byteArrayOf(0xFF.toByte(), 0xFE.toByte())
-        charsetName.equals("UTF-16BE", ignoreCase = true) -> byteArrayOf(0xFE.toByte(), 0xFF.toByte())
-        charsetName.equals("UTF-8", ignoreCase = true) && hasBom -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        charset == Charsets.UTF_16LE -> byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+        charset == Charsets.UTF_16BE -> byteArrayOf(0xFE.toByte(), 0xFF.toByte())
+        charset == Charsets.UTF_8 && hasBom -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
         else -> null
     }
-    if (bom == null) return body
-    val out = ByteArray(bom.size + body.size)
-    System.arraycopy(bom, 0, out, 0, bom.size)
-    System.arraycopy(body, 0, out, bom.size, body.size)
-    body.fill(0)
-    return out
+    val offset = bom?.size ?: 0
+    return try {
+        val out = ByteArray(offset + body.remaining())
+        bom?.copyInto(out)
+        body.get(out, offset, body.remaining())
+        out
+    } finally {
+        if (body.hasArray()) body.array().fill(0)
+    }
 }
 
 object TextSessionStore {
@@ -180,6 +189,9 @@ object TextSessionStore {
     private val sessions = ConcurrentHashMap<String, TextEditorSession>()
     private val baselines = HashMap<String, Long>()
     private val savesInProgress = HashMap<String, Long>()
+    // Different editor tabs can refer to different entries of the same archive.
+    // Updating one entry rewrites the entire container, not just that entry.
+    private val writeTargets = HashMap<Long, String>()
     private var lastBaseline = 0L
     private val passwords = ConcurrentHashMap<String, PasswordEntry>()
     private val _sessionList = MutableStateFlow<List<TextEditorSession>>(emptyList())
@@ -191,6 +203,24 @@ object TextSessionStore {
         pruneExpiredPasswords()
         sessions[session.key] = session
         publish()
+    }
+
+    internal fun isCurrent(session: TextEditorSession): Boolean = synchronized(baselines) {
+        (baselines[session.key] ?: 0L) == session.baseline && session.key !in savesInProgress
+    }
+
+    /** A stale window keeps its draft in its own ViewModel but never replaces a newer cache entry. */
+    internal fun publishIfCurrent(session: TextEditorSession) = synchronized(baselines) {
+        if ((baselines[session.key] ?: 0L) == session.baseline) put(session)
+    }
+
+    /** Closing a stale view must not remove another window's newer draft. */
+    internal fun release(session: TextEditorSession) = synchronized(baselines) {
+        val stored = sessions[session.key] ?: return@synchronized
+        // Cursor-only moves are deliberately local to one view.
+        if (stored === session || stored.copy(cursorStart = session.cursorStart, cursorEnd = session.cursorEnd) == session) {
+            remove(session.key)
+        }
     }
 
     fun newBaseline(key: String): Long = synchronized(baselines) {
@@ -205,16 +235,47 @@ object TextSessionStore {
         if (key in savesInProgress || (baselines[key] ?: 0L) != ticket) null else newBaseline(key)
     }
 
-    fun tryBeginSave(key: String, baseline: Long): Long? = synchronized(baselines) {
-        if (baselines[key] != baseline || key in savesInProgress) return null
+    private fun claim(key: String, writeTarget: String): Long? {
+        if (key in savesInProgress || writeTarget in writeTargets.values) return null
         lastBaseline += 1
         savesInProgress[key] = lastBaseline
-        lastBaseline
+        writeTargets[lastBaseline] = writeTarget
+        return lastBaseline
+    }
+
+    fun tryBeginSave(key: String, baseline: Long): Long? = synchronized(baselines) {
+        if (baselines[key] != baseline) return null
+        claim(key, key)
+    }
+
+    internal fun tryBeginDocumentSave(session: TextEditorSession): Long? = synchronized(baselines) {
+        if (baselines[session.key] != session.baseline) return null
+        val archive = session.source as? TextDocumentSource.ArchiveEntry
+        claim(session.key, archive?.let { "local:${it.archivePath}" } ?: session.source.sessionKey)
+    }
+
+    internal fun tryBeginSaveAs(key: String, source: TextEditorSession): Long? = synchronized(baselines) {
+        // Save As is the recovery route for stale views, except when pointed
+        // straight back at the same file or at another view's unsaved draft.
+        if (key == source.key) {
+            return tryBeginDocumentSave(source)
+        }
+        if (sessions[key]?.isDirty == true) return null
+        claim(key, key)
+    }
+
+    /** Preflight failed before the backend could write any bytes. */
+    internal fun abandonSave(key: String, claim: Long) = synchronized(baselines) {
+        if (savesInProgress[key] == claim) {
+            savesInProgress.remove(key)
+            writeTargets.remove(claim)
+        }
     }
 
     fun finishSave(key: String, claim: Long): Long? = synchronized(baselines) {
         if (savesInProgress[key] != claim) return null
         savesInProgress.remove(key)
+        writeTargets.remove(claim)
         newBaseline(key)
     }
 

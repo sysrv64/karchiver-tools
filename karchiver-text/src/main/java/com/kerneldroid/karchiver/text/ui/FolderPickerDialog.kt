@@ -26,12 +26,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kerneldroid.karchiver.text.R
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class FolderPickerItem(
     val path: String,
@@ -52,14 +58,22 @@ fun KArchiverFolderPickerDialog(
     initialFileName: String? = null,
     fileNameLabel: String? = null
 ) {
-    var currentPath by remember(startPath) { mutableStateOf(startPath) }
-    var fileName by remember(initialFileName) { mutableStateOf(initialFileName.orEmpty()) }
-    var dirs by remember { mutableStateOf<List<FolderPickerItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var currentPath by rememberSaveable(startPath) { mutableStateOf(startPath) }
+    var fileName by rememberSaveable(initialFileName) { mutableStateOf(initialFileName.orEmpty()) }
+    var retry by remember { mutableIntStateOf(0) }
+    var dirs by remember(currentPath, retry) { mutableStateOf<List<FolderPickerItem>>(emptyList()) }
+    var isLoading by remember(currentPath, retry) { mutableStateOf(true) }
+    var loadFailed by remember(currentPath, retry) { mutableStateOf(false) }
 
-    LaunchedEffect(currentPath) {
-        isLoading = true
-        dirs = if (currentPath.isNotEmpty()) listSubfolders(currentPath) else emptyList()
+    LaunchedEffect(currentPath, retry) {
+        try {
+            val result = if (currentPath.isNotEmpty()) listSubfolders(currentPath) else emptyList()
+            currentCoroutineContext().ensureActive()
+            dirs = result.distinctBy { it.path }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            loadFailed = true
+        }
         isLoading = false
     }
 
@@ -131,6 +145,15 @@ fun KArchiverFolderPickerDialog(
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                     }
+                    loadFailed -> {
+                        Text(
+                            text = stringResource(R.string.kt_folder_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                        TextButton(onClick = { retry++ }) { Text(stringResource(R.string.kt_retry)) }
+                    }
                     dirs.isEmpty() -> {
                         Text(
                             text = emptyLabel,
@@ -169,7 +192,7 @@ fun KArchiverFolderPickerDialog(
                     val cleanName = if (requireFileName) trimmedName else fileName.trim()
                     onPick(currentPath, cleanName)
                 },
-                enabled = !isLoading && isFileNameValid
+                enabled = !isLoading && !loadFailed && isFileNameValid
             ) {
                 Text(confirmLabel)
             }

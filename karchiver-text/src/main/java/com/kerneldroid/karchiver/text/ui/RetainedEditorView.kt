@@ -1,6 +1,7 @@
 package com.kerneldroid.karchiver.text.ui
 
 import com.kerneldroid.karchiver.text.api.TextEditorSession
+import com.kerneldroid.karchiver.text.format.detectTextFormat
 
 internal class RetainedEditorView {
 
@@ -28,7 +29,12 @@ internal class RetainedEditorView {
         val saved = done.session
         val updated = done.result.fold(
             onSuccess = { newMode ->
+                val local = done.savedAs
                 current.copy(
+                    key = local?.sessionKey ?: current.key,
+                    source = local ?: current.source,
+                    format = local?.let { detectTextFormat(it.displayName) } ?: current.format,
+                    isEncryptedArchive = local == null && current.isEncryptedArchive,
                     baseline = done.baseline,
                     originalText = saved.text,
                     originalCharsetName = saved.charsetName,

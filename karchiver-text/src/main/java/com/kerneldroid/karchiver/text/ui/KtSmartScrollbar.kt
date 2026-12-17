@@ -260,7 +260,9 @@ internal fun KtSmartEditorScrollbar(
         derivedStateOf { scrollState.isScrollInProgress }
     }
 
-    LaunchedEffect(isScrolling, isDragging, scrollState.value, hasSearchTicks) {
+    // Draw/layout read the position. Restarting a coroutine on every pixel
+    // would recompose the scrollbar throughout an otherwise smooth fling.
+    LaunchedEffect(scrollState, isScrolling, isDragging) {
         if (isScrolling || isDragging) {
             isVisible = true
         } else if (isVisible) {
@@ -616,7 +618,7 @@ internal fun KtSmartLazyScrollbar(
         derivedStateOf { listState.isScrollInProgress }
     }
 
-    LaunchedEffect(isScrolling, isDragging, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+    LaunchedEffect(listState, isScrolling, isDragging) {
         if (isScrolling || isDragging) {
             isVisible = true
         } else if (isVisible) {

@@ -10,6 +10,17 @@ import androidx.lifecycle.viewModelScope
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
 import com.kerneldroid.karchiver.text.api.TextSessionStore
 
+internal enum class PendingPasswordAction { OPEN, SAVE }
+
+// Keep only the intent across configuration changes. Typed characters
+// belong to the current dialog and are never part of the saved state.
+internal data class ArchivePrompt(
+    val target: TextDocumentSource.ArchiveEntry,
+    val action: PendingPasswordAction,
+    val closeAfter: Boolean = false,
+    val incorrect: Boolean = false
+)
+
 internal data class UndoPatch(
     val offset: Int,
     val removed: String,
@@ -29,6 +40,11 @@ class KArchiverTextViewModel : ViewModel() {
     internal val retainedView = RetainedEditorView()
 
     internal val saveOperation = TextSaveOperation(viewModelScope)
+    // null = picker hidden. Otherwise remember whether a successful clean save should also exit.
+    internal var saveAsCloseAfter by mutableStateOf<Boolean?>(null)
+    internal var overwriteRequest by mutableStateOf<SaveAsRequest?>(null)
+    internal var archivePrompt by mutableStateOf<ArchivePrompt?>(null)
+    internal var showUnsavedDialog by mutableStateOf(false)
 
     internal val undoStack = mutableStateListOf<UndoPatch>()
     internal val redoStack = mutableStateListOf<UndoPatch>()
@@ -53,9 +69,8 @@ class KArchiverTextViewModel : ViewModel() {
     }
 
     override fun onCleared() {
-        resolvedSource?.sessionKey?.let { TextSessionStore.remove(it) }
+        retainedView.session?.let(TextSessionStore::release)
         initialPassword?.fill('\u0000')
         initialPassword = null
-        super.onCleared()
     }
 }
