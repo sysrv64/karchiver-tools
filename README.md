@@ -6,6 +6,16 @@ Modular Android companion tools embedded in [KArchiver](https://github.com/sysrv
 
 - **`karchiver-text`** (`com.kerneldroid.karchiver.text`): Offline Jetpack Compose (Material 3 Expressive) text editor and viewer with syntax highlighting, Markdown/JSON preview, BOM/encoding handling, search, undo/redo, and save-back hooks for files inside archives.
 
+## Saving and editing
+
+- **Save** and **Save as…** write the snapshot captured when the operation starts. Edits made during the write remain in the editor as a newer draft.
+- **Save & close** closes only when that snapshot still matches the editable contents. Moving the cursor alone does not count as an edit.
+- If another window has saved or reloaded the document, the older window cannot overwrite it. Use **Save as…** to keep your draft before reloading.
+- Android grants access to external documents. If a provider allows reading but not writing, use **Save as…** to create a copy. Saving back into an archive also depends on the host KArchiver app and the archive format.
+- The editor follows the caret when the viewport shrinks and scrolls while selection handles move. Holding a handle still at an edge does not continuously scroll.
+
+The optional [Android UI regression suite](tests/ui/README.md) uses synthetic local documents and a simulated keyboard resize. It does not replace testing a real keyboard, storage provider, or archive.
+
 ## Building & Testing Standalone
 
 Prerequisites: JDK 17, Android SDK (`compileSdk 37.2`, `build-tools 37.0.0`), Python 3.
