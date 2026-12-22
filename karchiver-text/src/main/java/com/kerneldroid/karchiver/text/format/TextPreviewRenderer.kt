@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -54,7 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private sealed interface PreviewBlock {
+internal sealed interface PreviewBlock {
     data class Heading(val level: Int, val text: String) : PreviewBlock
     data class CodeBlock(val lang: String, val code: String) : PreviewBlock
     data object Divider : PreviewBlock
@@ -65,11 +66,91 @@ private sealed interface PreviewBlock {
     data class MathBlock(val expr: String) : PreviewBlock
 }
 
+internal data class IndexedPreviewBlock(
+    val startLine: Int,
+    val endLine: Int,
+    val block: PreviewBlock
+)
+
+internal class ParsedPreviewCache {
+    private data class Entry(val source: String, val blocks: List<IndexedPreviewBlock>)
+
+    @Volatile
+    private var markdown: Entry? = null
+
+    @Volatile
+    private var latex: Entry? = null
+
+    fun peekMarkdown(raw: String): List<IndexedPreviewBlock>? =
+        markdown?.takeIf { it.source == raw }?.blocks
+
+    fun peekLatex(raw: String): List<IndexedPreviewBlock>? =
+        latex?.takeIf { it.source == raw }?.blocks
+
+    fun getOrParseMarkdown(raw: String): List<IndexedPreviewBlock> {
+        peekMarkdown(raw)?.let { return it }
+        return parseMarkdownBlocksIndexed(raw).also { markdown = Entry(raw, it) }
+    }
+
+    fun getOrParseLatex(raw: String): List<IndexedPreviewBlock> {
+        peekLatex(raw)?.let { return it }
+        return parseLatexBlocksIndexed(raw).also { latex = Entry(raw, it) }
+    }
+}
+
+internal fun findPreviewBlockIndexForLine(blocks: List<IndexedPreviewBlock>, sourceLine: Int): Int {
+    if (blocks.isEmpty()) return 0
+    val target = sourceLine.coerceAtLeast(0)
+    var low = 0
+    var high = blocks.lastIndex
+    var answer = blocks.lastIndex
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (blocks[mid].endLine >= target) {
+            answer = mid
+            high = mid - 1
+        } else {
+            low = mid + 1
+        }
+    }
+    return answer
+}
+
+internal fun findSourceLineForPreviewBlock(blocks: List<IndexedPreviewBlock>, blockIndex: Int): Int {
+    if (blocks.isEmpty()) return 0
+    return blocks[blockIndex.coerceIn(0, blocks.lastIndex)].startLine
+}
+
+internal fun logicalLineAtOffset(text: String, offset: Int): Int {
+    val safeEnd = offset.coerceIn(0, text.length)
+    var lines = 0
+    for (i in 0 until safeEnd) {
+        if (text[i] == '\n') lines++
+    }
+    return lines
+}
+
+internal fun charOffsetForLogicalLine(text: String, targetLine: Int): Int {
+    if (targetLine <= 0 || text.isEmpty()) return 0
+    var line = 0
+    var i = 0
+    while (i < text.length && line < targetLine) {
+        if (text[i] == '\n') line++
+        i++
+    }
+    return i
+}
+
 @Composable
-fun TextPreviewPane(
+internal fun TextPreviewPane(
     text: String,
     format: TextFormat,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    previewCache: ParsedPreviewCache = remember { ParsedPreviewCache() },
+    initialSourceLine: Int? = null,
+    initialBlockRestore: Pair<Int, Int>? = null,
+    onInitialScrollApplied: () -> Unit = {},
     onFormatJson: (() -> Unit)? = null,
     onMinifyJson: (() -> Unit)? = null
 ) {
@@ -80,18 +161,47 @@ fun TextPreviewPane(
         { url -> runCatching { uriHandler.openUri(url) } }
     }
 
-    val listState = rememberLazyListState()
     Box(modifier = modifier.fillMaxSize()) {
         when (format) {
             TextFormat.MARKDOWN -> {
-                val blocks = remember(text) { parseMarkdownBlocks(text) }
+                val cachedNow = previewCache.peekMarkdown(text)
+                val blocksState by produceState<List<IndexedPreviewBlock>?>(
+                    initialValue = cachedNow,
+                    key1 = text,
+                    key2 = previewCache
+                ) {
+                    if (value == null) {
+                        value = withContext(Dispatchers.Default) {
+                            previewCache.getOrParseMarkdown(text)
+                        }
+                    }
+                }
+                val blocks = blocksState
+                LaunchedEffect(blocks, initialSourceLine, initialBlockRestore) {
+                    if (blocks == null) return@LaunchedEffect
+                    val restore = initialBlockRestore
+                    val srcLine = initialSourceLine
+                    if (restore != null) {
+                        val safeIdx = restore.first.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+                        listState.scrollToItem(safeIdx, restore.second.coerceAtLeast(0))
+                        onInitialScrollApplied()
+                    } else if (srcLine != null) {
+                        val idx = findPreviewBlockIndexForLine(blocks, srcLine)
+                        listState.scrollToItem(idx)
+                        onInitialScrollApplied()
+                    }
+                }
+                if (blocks == null) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                itemsIndexed(blocks, key = { idx, b -> "${idx}_${b.javaClass.simpleName}" }) { _, block ->
+                itemsIndexed(blocks, key = { idx, b -> "${idx}_${b.block.javaClass.simpleName}" }) { _, indexed ->
+                    val block = indexed.block
                     when (block) {
                         is PreviewBlock.CodeBlock -> {
                             var copied by remember(block.code) { mutableStateOf(false) }
@@ -202,16 +312,47 @@ fun TextPreviewPane(
                     }
                 }
             }
+            }
         }
         TextFormat.LATEX -> {
-            val blocks = remember(text) { parseLatexBlocks(text) }
+            val cachedNow = previewCache.peekLatex(text)
+            val blocksState by produceState<List<IndexedPreviewBlock>?>(
+                initialValue = cachedNow,
+                key1 = text,
+                key2 = previewCache
+            ) {
+                if (value == null) {
+                    value = withContext(Dispatchers.Default) {
+                        previewCache.getOrParseLatex(text)
+                    }
+                }
+            }
+            val blocks = blocksState
+            LaunchedEffect(blocks, initialSourceLine, initialBlockRestore) {
+                if (blocks == null) return@LaunchedEffect
+                val restore = initialBlockRestore
+                val srcLine = initialSourceLine
+                if (restore != null) {
+                    val safeIdx = restore.first.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIdx, restore.second.coerceAtLeast(0))
+                    onInitialScrollApplied()
+                } else if (srcLine != null) {
+                    val idx = findPreviewBlockIndexForLine(blocks, srcLine)
+                    listState.scrollToItem(idx)
+                    onInitialScrollApplied()
+                }
+            }
+            if (blocks == null) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(blocks, key = { idx, b -> "${idx}_${b.javaClass.simpleName}" }) { _, block ->
+                itemsIndexed(blocks, key = { idx, b -> "${idx}_${b.block.javaClass.simpleName}" }) { _, indexed ->
+                    val block = indexed.block
                     when (block) {
                         is PreviewBlock.MathBlock -> SelectionContainer { MathBlockCard(block.expr) }
                         is PreviewBlock.LatexHeading -> {
@@ -244,8 +385,14 @@ fun TextPreviewPane(
                     }
                 }
             }
+            }
         }
         TextFormat.JSON -> {
+            LaunchedEffect(initialBlockRestore, initialSourceLine) {
+                if (initialBlockRestore != null || initialSourceLine != null) {
+                    onInitialScrollApplied()
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -259,6 +406,19 @@ fun TextPreviewPane(
         }
         else -> {
             val paragraphs = remember(text) { text.split('\n') }
+            LaunchedEffect(paragraphs, initialSourceLine, initialBlockRestore) {
+                val restore = initialBlockRestore
+                val srcLine = initialSourceLine
+                if (restore != null) {
+                    val safeIdx = restore.first.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIdx, restore.second.coerceAtLeast(0))
+                    onInitialScrollApplied()
+                } else if (srcLine != null) {
+                    val safeIdx = srcLine.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIdx)
+                    onInitialScrollApplied()
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -280,15 +440,16 @@ fun TextPreviewPane(
     }
 }
 
-private fun parseMarkdownBlocks(raw: String): List<PreviewBlock> {
+internal fun parseMarkdownBlocksIndexed(raw: String): List<IndexedPreviewBlock> {
     val lines = raw.lines()
-    val out = ArrayList<PreviewBlock>(lines.size)
+    val out = ArrayList<IndexedPreviewBlock>(lines.size)
     var i = 0
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trim()
         when {
             trimmed.startsWith("```") -> {
+                val startLine = i
                 val lang = trimmed.removePrefix("```").trim()
                 val codeLines = mutableListOf<String>()
                 i++
@@ -296,44 +457,53 @@ private fun parseMarkdownBlocks(raw: String): List<PreviewBlock> {
                     codeLines += lines[i]
                     i++
                 }
-                out += PreviewBlock.CodeBlock(lang, codeLines.joinToString("\n"))
+                val endLine = if (i < lines.size) i else (lines.size - 1).coerceAtLeast(startLine)
+                out += IndexedPreviewBlock(startLine, endLine, PreviewBlock.CodeBlock(lang, codeLines.joinToString("\n")))
             }
-            trimmed == "---" || trimmed == "***" || trimmed == "___" -> out += PreviewBlock.Divider
+            trimmed == "---" || trimmed == "***" || trimmed == "___" ->
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Divider)
             trimmed.startsWith("#") -> {
                 val level = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 6)
-                out += PreviewBlock.Heading(level, trimmed.drop(level).trim())
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Heading(level, trimmed.drop(level).trim()))
             }
-            trimmed.startsWith(">") -> out += PreviewBlock.Quote(trimmed.removePrefix(">").trim())
-            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> out += PreviewBlock.Bullet(trimmed.drop(2))
-            trimmed.isNotEmpty() -> out += PreviewBlock.Paragraph(line)
+            trimmed.startsWith(">") ->
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Quote(trimmed.removePrefix(">").trim()))
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") ->
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Bullet(trimmed.drop(2)))
+            trimmed.isNotEmpty() ->
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Paragraph(line))
         }
         i++
     }
     return out
 }
 
-private fun parseLatexBlocks(raw: String): List<PreviewBlock> {
-    val out = ArrayList<PreviewBlock>()
-    val cleaned = raw.lines().filterNot { it.trimStart().startsWith("%") }
+internal fun parseLatexBlocksIndexed(raw: String): List<IndexedPreviewBlock> {
+    val out = ArrayList<IndexedPreviewBlock>()
+    val lines = raw.lines()
     var inMathBlock = false
+    var mathStartLine = 0
     val mathBuf = StringBuilder()
 
-    for (line in cleaned) {
+    for (i in lines.indices) {
+        val line = lines[i]
+        if (line.trimStart().startsWith("%")) continue
         val trimmed = line.trim()
         if (trimmed == "$$" || trimmed.startsWith("\\[") || trimmed.startsWith("\\begin{equation") || trimmed.startsWith("\\begin{align")) {
             if (!inMathBlock) {
                 inMathBlock = true
+                mathStartLine = i
                 mathBuf.clear()
                 continue
             } else {
                 inMathBlock = false
-                out += PreviewBlock.MathBlock(renderLatexMath(mathBuf.toString()))
+                out += IndexedPreviewBlock(mathStartLine, i, PreviewBlock.MathBlock(renderLatexMath(mathBuf.toString())))
                 continue
             }
         }
         if (trimmed == "\\]" || trimmed.startsWith("\\end{equation") || trimmed.startsWith("\\end{align")) {
             inMathBlock = false
-            out += PreviewBlock.MathBlock(renderLatexMath(mathBuf.toString()))
+            out += IndexedPreviewBlock(mathStartLine, i, PreviewBlock.MathBlock(renderLatexMath(mathBuf.toString())))
             continue
         }
         if (inMathBlock) {
@@ -342,23 +512,27 @@ private fun parseLatexBlocks(raw: String): List<PreviewBlock> {
             continue
         }
         if (trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) {
-            out += PreviewBlock.MathBlock(renderLatexMath(trimmed.removeSurrounding("$$")))
+            out += IndexedPreviewBlock(i, i, PreviewBlock.MathBlock(renderLatexMath(trimmed.removeSurrounding("$$"))))
             continue
         }
         when {
             trimmed.startsWith("\\section{") || trimmed.startsWith("\\section*{") ->
-                out += PreviewBlock.LatexHeading(1, extractBraceArg(trimmed))
+                out += IndexedPreviewBlock(i, i, PreviewBlock.LatexHeading(1, extractBraceArg(trimmed)))
             trimmed.startsWith("\\subsection{") || trimmed.startsWith("\\subsection*{") ->
-                out += PreviewBlock.LatexHeading(2, extractBraceArg(trimmed))
+                out += IndexedPreviewBlock(i, i, PreviewBlock.LatexHeading(2, extractBraceArg(trimmed)))
             trimmed.startsWith("\\subsubsection{") ->
-                out += PreviewBlock.LatexHeading(3, extractBraceArg(trimmed))
+                out += IndexedPreviewBlock(i, i, PreviewBlock.LatexHeading(3, extractBraceArg(trimmed)))
             trimmed.startsWith("\\item") ->
-                out += PreviewBlock.Bullet(renderLatexInline(trimmed.removePrefix("\\item").trim()))
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Bullet(renderLatexInline(trimmed.removePrefix("\\item").trim())))
             trimmed.startsWith("\\begin{") || trimmed.startsWith("\\end{") ||
                 trimmed.startsWith("\\documentclass") || trimmed.startsWith("\\usepackage") -> Unit
             trimmed.isNotEmpty() ->
-                out += PreviewBlock.Paragraph(renderLatexInline(trimmed))
+                out += IndexedPreviewBlock(i, i, PreviewBlock.Paragraph(renderLatexInline(trimmed)))
         }
+    }
+    if (inMathBlock && mathBuf.isNotEmpty()) {
+        val endLine = (lines.size - 1).coerceAtLeast(mathStartLine)
+        out += IndexedPreviewBlock(mathStartLine, endLine, PreviewBlock.MathBlock(renderLatexMath(mathBuf.toString())))
     }
     return out
 }

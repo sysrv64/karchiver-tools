@@ -46,10 +46,16 @@ private class CaretNode(var bounds: () -> Rect?) : Modifier.Node(), BringIntoVie
  * moved by the field, including reversed selections. Do not guess a drag lifetime from a timer:
  * only a new movement can request another reveal.
  */
-internal data class SelectionMove(val range: TextRange, val offset: Int, val forward: Boolean) {
+internal data class SelectionMove(
+    val range: TextRange,
+    val offset: Int,
+    val forward: Boolean,
+    val isStartEndpoint: Boolean = (offset == range.start && offset != range.end)
+) {
+    fun withEndpoint(newOffset: Int): TextRange =
+        if (isStartEndpoint) TextRange(newOffset, range.end) else TextRange(range.start, newOffset)
+
     fun revealBounds(caret: Rect, viewportHeight: Int): Rect {
-        // Ask for up to one more line in the direction of travel. A short viewport must still
-        // have room for the active line, and a reversal should not pull the old edge back.
         val extra = caret.height.coerceAtMost((viewportHeight - caret.height).coerceAtLeast(0f) / 2f)
         return if (forward) caret.copy(bottom = caret.bottom + extra)
         else caret.copy(top = caret.top - extra)
@@ -60,12 +66,54 @@ internal data class SelectionMove(val range: TextRange, val offset: Int, val for
             val old = previous.selection
             val now = next.selection
             if (previous.text != next.text || old.collapsed || now.collapsed || old == now) return null
-            if (now.min == 0 && now.max == next.text.length) return null // Select All
+            if (now.min == 0 && now.max == next.text.length) return null
             return when {
-                old.start == now.start -> SelectionMove(now, now.end, now.end > old.end)
-                old.end == now.end -> SelectionMove(now, now.start, now.start > old.start)
+                old.start == now.start -> SelectionMove(now, now.end, now.end > old.end, isStartEndpoint = false)
+                old.end == now.end -> SelectionMove(now, now.start, now.start > old.start, isStartEndpoint = true)
                 else -> null
             }
         }
     }
 }
+
+internal fun computeEdgeScrollVelocityPxPerSec(
+    caretTopInViewport: Float,
+    caretBottomInViewport: Float,
+    viewportHeight: Float,
+    edgeZonePx: Float,
+    minSpeedPxPerSec: Float,
+    maxSpeedPxPerSec: Float
+): Float {
+    if (viewportHeight <= 0f || edgeZonePx <= 0f || maxSpeedPxPerSec <= 0f) return 0f
+    val zone = edgeZonePx.coerceAtMost(viewportHeight * 0.35f)
+    if (zone <= 0f) return 0f
+    val low = minSpeedPxPerSec.coerceIn(0f, maxSpeedPxPerSec)
+    val bottomThreshold = viewportHeight - zone
+    return when {
+        caretBottomInViewport > bottomThreshold -> {
+            val factor = ((caretBottomInViewport - bottomThreshold) / zone).coerceIn(0f, 1f)
+            low + (maxSpeedPxPerSec - low) * factor
+        }
+        caretTopInViewport < zone -> {
+            val factor = ((zone - caretTopInViewport) / zone).coerceIn(0f, 1f)
+            -(low + (maxSpeedPxPerSec - low) * factor)
+        }
+        else -> 0f
+    }
+}
+
+internal fun computeEdgeSampleLayoutY(
+    scrollValue: Int,
+    viewportHeight: Float,
+    topPaddingPx: Float,
+    layoutHeight: Float,
+    scrollingDown: Boolean,
+    lineHeight: Float
+): Float {
+    if (layoutHeight <= 0f) return 0f
+    val inset = (lineHeight * 0.5f).coerceAtLeast(1f)
+    val viewportY = if (scrollingDown) (viewportHeight - inset).coerceAtLeast(0f) else inset.coerceAtMost(viewportHeight)
+    val maxY = (layoutHeight - 1f).coerceAtLeast(0f)
+    return (viewportY + scrollValue - topPaddingPx).coerceIn(0f, maxY)
+}
+

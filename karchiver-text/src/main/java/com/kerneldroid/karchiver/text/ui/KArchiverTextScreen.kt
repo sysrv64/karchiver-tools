@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +44,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -68,6 +73,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,16 +83,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -102,6 +115,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kerneldroid.karchiver.text.R
 import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
@@ -116,7 +130,10 @@ import com.kerneldroid.karchiver.text.api.TextSessionStore
 import com.kerneldroid.karchiver.text.format.JsonTools
 import com.kerneldroid.karchiver.text.format.SyntaxHighlightVisualTransformation
 import com.kerneldroid.karchiver.text.format.TextPreviewPane
+import com.kerneldroid.karchiver.text.format.charOffsetForLogicalLine
 import com.kerneldroid.karchiver.text.format.detectTextFormat
+import com.kerneldroid.karchiver.text.format.findSourceLineForPreviewBlock
+import com.kerneldroid.karchiver.text.format.logicalLineAtOffset
 import com.kerneldroid.karchiver.text.theme.LocalTextAppearance
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.IllegalCharsetNameException
@@ -246,12 +263,18 @@ fun KArchiverTextScreen(
     var showSymbolBar by remember { mutableStateOf(prefs.getBoolean(PREF_SYMBOL_BAR, true)) }
     var monospace by remember { mutableStateOf(prefs.getBoolean(PREF_MONOSPACE, true)) }
     var fontSizeSp by remember { mutableFloatStateOf(prefs.getFloat(PREF_FONT_SIZE, 14f).coerceIn(11f, 22f)) }
+    var restorePositionMode by remember {
+        mutableStateOf(RestorePositionMode.fromPref(prefs.getString(PREF_RESTORE_POSITION_MODE, null)))
+    }
 
     val undoStack = viewModel.undoStack
     val redoStack = viewModel.redoStack
     val editorVScroll = rememberScrollState()
     val editorHScroll = rememberScrollState()
+    val previewListState = rememberLazyListState()
+    var pendingPreviewSourceLine by remember { mutableStateOf<Int?>(null) }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val editorTopPaddingPx = with(density) { 12.dp.toPx() }
 
     var fieldValue by remember {
         val s = currentSession
@@ -264,6 +287,82 @@ fun KArchiverTextScreen(
                 )
             )
         )
+    }
+
+    fun captureEditTopLine(): Pair<Int, Int>? {
+        val layout = textLayoutResult ?: return null
+        if (layout.layoutInput.text.text != fieldValue.text || layout.lineCount <= 0) return null
+        val layoutY = (editorVScroll.value - editorTopPaddingPx).coerceAtLeast(0f)
+        val visualLine = layout.getLineForVerticalPosition(layoutY).coerceIn(0, layout.lineCount - 1)
+        val lineStartOffset = layout.getLineStart(visualLine)
+        val logicalLine = logicalLineAtOffset(fieldValue.text, lineStartOffset)
+        val lineTopPx = layout.getLineTop(visualLine)
+        val withinPx = (layoutY - lineTopPx).coerceAtLeast(0f).roundToInt()
+        return logicalLine to withinPx
+    }
+
+    fun saveReadingPosition() {
+        val s = currentSession ?: return
+        if (!ReadingPositionStore.isTrackableKey(s.key)) return
+        if (viewModel.pendingEditRestore == null && !viewModel.previewMode) {
+            captureEditTopLine()?.let { (line, offsetPx) ->
+                viewModel.lastSavedEditLine = line
+                viewModel.lastSavedEditOffsetPx = offsetPx
+            }
+        }
+        if (viewModel.pendingPreviewRestore == null && pendingPreviewSourceLine == null && viewModel.previewMode) {
+            viewModel.lastSavedPreviewIndex = previewListState.firstVisibleItemIndex.coerceAtLeast(0)
+            viewModel.lastSavedPreviewOffsetPx = previewListState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+        }
+        ReadingPositionStore.put(
+            prefs,
+            s.key,
+            DocumentPosition(
+                editLine = viewModel.lastSavedEditLine,
+                editLineOffsetPx = viewModel.lastSavedEditOffsetPx,
+                previewBlockIndex = viewModel.lastSavedPreviewIndex,
+                previewBlockOffsetPx = viewModel.lastSavedPreviewOffsetPx,
+                cursorStart = fieldValue.selection.start.coerceAtLeast(0),
+                cursorEnd = fieldValue.selection.end.coerceAtLeast(0),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun togglePreviewMode() {
+        val s = currentSession ?: return
+        if (!s.format.supportsPreview) return
+        saveReadingPosition()
+        if (!viewModel.previewMode) {
+            val useSavedPreview = viewModel.pendingPreviewRestore != null && !viewModel.hasScrolledEditSinceOpen
+            if (!useSavedPreview) {
+                viewModel.pendingPreviewRestore = null
+                val editLine = captureEditTopLine()?.first ?: viewModel.lastSavedEditLine
+                pendingPreviewSourceLine = editLine
+            }
+            viewModel.previewMode = true
+        } else {
+            val blockIdx = previewListState.firstVisibleItemIndex.coerceAtLeast(0)
+            val sourceLine = when (s.format) {
+                TextFormat.MARKDOWN -> {
+                    val blocks = viewModel.previewCache.peekMarkdown(fieldValue.text)
+                    if (blocks != null) findSourceLineForPreviewBlock(blocks, blockIdx) else null
+                }
+                TextFormat.LATEX -> {
+                    val blocks = viewModel.previewCache.peekLatex(fieldValue.text)
+                    if (blocks != null) findSourceLineForPreviewBlock(blocks, blockIdx) else null
+                }
+                TextFormat.JSON -> null
+                else -> blockIdx
+            }
+            if (sourceLine != null) {
+                viewModel.lastSavedEditLine = sourceLine
+                viewModel.lastSavedEditOffsetPx = 0
+                viewModel.pendingEditRestore = sourceLine to 0
+            }
+            pendingPreviewSourceLine = null
+            viewModel.previewMode = false
+        }
     }
 
     var pendingReveal by remember { mutableStateOf<Int?>(null) }
@@ -293,6 +392,45 @@ fun KArchiverTextScreen(
             scrollToOffset(offset)
         } else if (offset != fieldValue.selection.min) {
             pendingReveal = null
+        }
+    }
+
+    LaunchedEffect(textLayoutResult, viewModel.pendingEditRestore, editorVScroll.maxValue, viewModel.previewMode) {
+        if (viewModel.previewMode) return@LaunchedEffect
+        val target = viewModel.pendingEditRestore ?: return@LaunchedEffect
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        if (layout.layoutInput.text.text != fieldValue.text || layout.lineCount <= 0) return@LaunchedEffect
+        val needsScroll = target.first > 0 || target.second > 0
+        if (needsScroll && editorVScroll.maxValue <= 0) return@LaunchedEffect
+        val charOff = charOffsetForLogicalLine(fieldValue.text, target.first)
+        val visualLine = layout.getLineForOffset(charOff.coerceIn(0, layout.layoutInput.text.length))
+        val targetY = (layout.getLineTop(visualLine) + editorTopPaddingPx + target.second)
+            .roundToInt()
+            .coerceIn(0, editorVScroll.maxValue)
+        editorVScroll.scrollTo(targetY)
+        viewModel.pendingEditRestore = null
+    }
+
+    LaunchedEffect(editorVScroll.isScrollInProgress, previewListState.isScrollInProgress) {
+        if (editorVScroll.isScrollInProgress && !viewModel.previewMode && viewModel.pendingEditRestore == null) {
+            viewModel.hasScrolledEditSinceOpen = true
+        }
+        if (!editorVScroll.isScrollInProgress && !previewListState.isScrollInProgress) {
+            delay(450L)
+            saveReadingPosition()
+        }
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                saveReadingPosition()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            saveReadingPosition()
         }
     }
 
@@ -432,7 +570,31 @@ fun KArchiverTextScreen(
                     TextSessionStore.put(session)
                     viewModel.sessionLoadedInVm = true
                     ownSession(session)
-                    fieldValue = TextFieldValue(normalized)
+                    val savedPos = if (viewModel.positionRestoredForKey != source.sessionKey) {
+                        ReadingPositionStore.get(prefs, source.sessionKey)
+                    } else null
+                    viewModel.positionRestoredForKey = source.sessionKey
+                    viewModel.hasScrolledEditSinceOpen = false
+                    viewModel.lastSavedEditLine = savedPos?.editLine ?: 0
+                    viewModel.lastSavedEditOffsetPx = savedPos?.editLineOffsetPx ?: 0
+                    viewModel.lastSavedPreviewIndex = savedPos?.previewBlockIndex ?: 0
+                    viewModel.lastSavedPreviewOffsetPx = savedPos?.previewBlockOffsetPx ?: 0
+                    if (restorePositionMode == RestorePositionMode.CURSOR && savedPos != null) {
+                        val safeStart = savedPos.cursorStart.coerceIn(0, normalized.length)
+                        val safeEnd = savedPos.cursorEnd.coerceIn(0, normalized.length)
+                        fieldValue = TextFieldValue(normalized, TextRange(safeStart, safeEnd))
+                        pendingReveal = minOf(safeStart, safeEnd)
+                        viewModel.pendingEditRestore = null
+                        viewModel.pendingPreviewRestore = null
+                    } else if (restorePositionMode == RestorePositionMode.READING && savedPos != null) {
+                        fieldValue = TextFieldValue(normalized)
+                        viewModel.pendingEditRestore = savedPos.editLine to savedPos.editLineOffsetPx
+                        viewModel.pendingPreviewRestore = savedPos.previewBlockIndex to savedPos.previewBlockOffsetPx
+                    } else {
+                        fieldValue = TextFieldValue(normalized)
+                        viewModel.pendingEditRestore = null
+                        viewModel.pendingPreviewRestore = null
+                    }
                     undoStack.clear()
                     redoStack.clear()
                     viewModel.previewMode = false
@@ -700,7 +862,7 @@ fun KArchiverTextScreen(
                 viewModel.showSearchBar = false
                 viewModel.showReplaceRow = false
             }
-            viewModel.previewMode -> viewModel.previewMode = false
+            viewModel.previewMode -> togglePreviewMode()
             s == null -> onExit()
             s.isDirty && !s.accessMode.isReadOnly -> viewModel.showUnsavedDialog = true
             else -> {
@@ -907,7 +1069,7 @@ fun KArchiverTextScreen(
                             }
                         }
                         if (session.format.supportsPreview) {
-                            IconButton(onClick = { viewModel.previewMode = !viewModel.previewMode }) {
+                            IconButton(onClick = ::togglePreviewMode) {
                                 Icon(
                                     imageVector = if (viewModel.previewMode) KtIcons.Edit else KtIcons.Visibility,
                                     contentDescription = stringResource(
@@ -1079,6 +1241,14 @@ fun KArchiverTextScreen(
                                         text = fieldValue.text,
                                         format = session.format,
                                         modifier = Modifier.fillMaxSize(),
+                                        listState = previewListState,
+                                        previewCache = viewModel.previewCache,
+                                        initialSourceLine = pendingPreviewSourceLine,
+                                        initialBlockRestore = viewModel.pendingPreviewRestore,
+                                        onInitialScrollApplied = {
+                                            pendingPreviewSourceLine = null
+                                            viewModel.pendingPreviewRestore = null
+                                        },
                                         onFormatJson = if (session.format == TextFormat.JSON && !session.accessMode.isReadOnly) {
                                             { changeJson(pretty = true) }
                                         } else null,
@@ -1428,6 +1598,29 @@ fun KArchiverTextScreen(
                 }
 
                 item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.kt_restore_position), style = MaterialTheme.typography.labelLarge)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(RestorePositionMode.entries) { mode ->
+                                val labelRes = when (mode) {
+                                    RestorePositionMode.READING -> R.string.kt_restore_reading
+                                    RestorePositionMode.CURSOR -> R.string.kt_restore_cursor
+                                    RestorePositionMode.OFF -> R.string.kt_restore_off
+                                }
+                                FilterChip(
+                                    selected = restorePositionMode == mode,
+                                    onClick = {
+                                        restorePositionMode = mode
+                                        prefs.edit { putString(PREF_RESTORE_POSITION_MODE, mode.prefValue) }
+                                    },
+                                    label = { Text(stringResource(labelRes)) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("${stringResource(R.string.kt_font_size)}: ${fontSizeSp.roundToInt()}sp", style = MaterialTheme.typography.labelLarge)
                         Slider(
@@ -1619,19 +1812,176 @@ private fun EditorCanvas(
         color = colors.onSurface
     )
 
+    val density = LocalDensity.current
+    val edgeZonePx = with(density) { 56.dp.toPx() }
+    val minSpeedPxPerSec = with(density) { 120.dp.toPx() }
+    val maxSpeedPxPerSec = with(density) { 520.dp.toPx() }
+    val topPaddingPx = with(density) { 12.dp.toPx() }
+
     val selectionRequester = remember { BringIntoViewRequester() }
     var movement by remember { mutableStateOf<SelectionMove?>(null) }
-    LaunchedEffect(movement, value.selection, value.text) {
+    var activeMove by remember { mutableStateOf<SelectionMove?>(null) }
+    var activeAnchorX by remember { mutableFloatStateOf(0f) }
+    var lastAutoSelection by remember { mutableStateOf<TextRange?>(null) }
+    var edgeScrollActive by remember { mutableStateOf(false) }
+    var toolbarVisible by remember { mutableStateOf(false) }
+
+    val baseContextMenuProvider = LocalTextContextMenuToolbarProvider.current
+    val trackingContextMenuProvider = remember(baseContextMenuProvider) {
+        baseContextMenuProvider?.let { delegate ->
+            object : TextContextMenuProvider {
+                override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                    toolbarVisible = true
+                    try {
+                        delegate.showTextContextMenu(dataProvider)
+                    } finally {
+                        toolbarVisible = false
+                    }
+                }
+            }
+        }
+    }
+    val baseTextToolbar = LocalTextToolbar.current
+    val trackingTextToolbar = remember(baseTextToolbar) {
+        object : TextToolbar {
+            override val status: TextToolbarStatus get() = baseTextToolbar.status
+            override fun showMenu(
+                rect: Rect,
+                onCopyRequested: (() -> Unit)?,
+                onPasteRequested: (() -> Unit)?,
+                onCutRequested: (() -> Unit)?,
+                onSelectAllRequested: (() -> Unit)?
+            ) {
+                toolbarVisible = true
+                baseTextToolbar.showMenu(
+                    rect, onCopyRequested, onPasteRequested, onCutRequested,
+                    onSelectAllRequested
+                )
+            }
+            override fun showMenu(
+                rect: Rect,
+                onCopyRequested: (() -> Unit)?,
+                onPasteRequested: (() -> Unit)?,
+                onCutRequested: (() -> Unit)?,
+                onSelectAllRequested: (() -> Unit)?,
+                onAutofillRequested: (() -> Unit)?
+            ) {
+                toolbarVisible = true
+                baseTextToolbar.showMenu(
+                    rect, onCopyRequested, onPasteRequested, onCutRequested,
+                    onSelectAllRequested, onAutofillRequested
+                )
+            }
+            override fun hide() {
+                toolbarVisible = false
+                baseTextToolbar.hide()
+            }
+        }
+    }
+
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val latestValue by rememberUpdatedState(value)
+    val latestLayout by rememberUpdatedState(textLayoutResult)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestToolbarVisible by rememberUpdatedState(toolbarVisible)
+    val latestWindowFocused by rememberUpdatedState(windowFocused)
+    val latestActiveMove by rememberUpdatedState(activeMove)
+
+    LaunchedEffect(movement, value.selection, value.text, edgeScrollActive) {
         val move = movement ?: return@LaunchedEffect
         val layout = textLayoutResult
         if (move.range != value.selection || layout == null || layout.layoutInput.text.text != value.text) {
-            movement = null // Do not replay a previous drag when search or undo changes the selection.
+            if (value.selection != lastAutoSelection) {
+                movement = null
+                activeMove = null
+                edgeScrollActive = false
+            }
             return@LaunchedEffect
         }
-        selectionRequester.bringIntoView(
-            move.revealBounds(layout.getCursorRect(move.offset), vScroll.viewportSize)
+        val caret = layout.getCursorRect(move.offset)
+        val velocity = computeEdgeScrollVelocityPxPerSec(
+            caretTopInViewport = caret.top + topPaddingPx - vScroll.value,
+            caretBottomInViewport = caret.bottom + topPaddingPx - vScroll.value,
+            viewportHeight = vScroll.viewportSize.toFloat(),
+            edgeZonePx = edgeZonePx,
+            minSpeedPxPerSec = minSpeedPxPerSec,
+            maxSpeedPxPerSec = maxSpeedPxPerSec
         )
+        if (velocity != 0f && !toolbarVisible && windowFocused) {
+            edgeScrollActive = true
+        } else if (!edgeScrollActive) {
+            selectionRequester.bringIntoView(
+                move.revealBounds(caret, vScroll.viewportSize)
+            )
+        }
     }
+
+    LaunchedEffect(edgeScrollActive, toolbarVisible, windowFocused) {
+        if (!edgeScrollActive || toolbarVisible || !windowFocused) return@LaunchedEffect
+        var lastNanos = 0L
+        try {
+            while (true) {
+                val frameNanos = withFrameNanos { it }
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                    continue
+                }
+                val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = frameNanos
+                val move = latestActiveMove ?: break
+                val cur = latestValue
+                val layout = latestLayout ?: break
+                if (latestToolbarVisible || !latestWindowFocused ||
+                    cur.selection.collapsed ||
+                    cur.selection != move.range ||
+                    layout.layoutInput.text.text != cur.text
+                ) {
+                    break
+                }
+                val caret = layout.getCursorRect(move.offset.coerceIn(0, layout.layoutInput.text.length))
+                val velocity = computeEdgeScrollVelocityPxPerSec(
+                    caretTopInViewport = caret.top + topPaddingPx - vScroll.value,
+                    caretBottomInViewport = caret.bottom + topPaddingPx - vScroll.value,
+                    viewportHeight = vScroll.viewportSize.toFloat(),
+                    edgeZonePx = edgeZonePx,
+                    minSpeedPxPerSec = minSpeedPxPerSec,
+                    maxSpeedPxPerSec = maxSpeedPxPerSec
+                )
+                if (velocity == 0f) break
+                val consumed = vScroll.scrollBy(velocity * dt)
+                if (consumed == 0f) break
+                val sampleY = computeEdgeSampleLayoutY(
+                    scrollValue = vScroll.value,
+                    viewportHeight = vScroll.viewportSize.toFloat(),
+                    topPaddingPx = topPaddingPx,
+                    layoutHeight = layout.size.height.toFloat(),
+                    scrollingDown = velocity > 0f,
+                    lineHeight = caret.height
+                )
+                val maxWidth = layout.size.width.toFloat().coerceAtLeast(0f)
+                val newOffset = layout.getOffsetForPosition(
+                    Offset(activeAnchorX.coerceIn(0f, maxWidth), sampleY)
+                ).coerceIn(0, cur.text.length)
+                if (newOffset != move.offset) {
+                    val newRange = move.withEndpoint(newOffset)
+                    if (!newRange.collapsed) {
+                        val updatedMove = move.copy(
+                            range = newRange,
+                            offset = newOffset,
+                            forward = newOffset > move.offset
+                        )
+                        activeMove = updatedMove
+                        lastAutoSelection = newRange
+                        latestOnValueChange(cur.copy(selection = newRange))
+                    }
+                }
+            }
+        } finally {
+            edgeScrollActive = false
+            lastAutoSelection = null
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val minFieldHeight = (maxHeight - 24.dp).coerceAtLeast(120.dp)
         Row(
@@ -1661,21 +2011,60 @@ private fun EditorCanvas(
                 .heightIn(min = minFieldHeight)
                 .padding(start = 10.dp, end = 14.dp)
                 .let { if (wordWrap) it else it.horizontalScroll(hScroll) }
-            BasicTextField(
-                value = value,
-                onValueChange = { next ->
-                    movement = SelectionMove.between(value, next)
-                    onValueChange(next)
-                },
-                readOnly = readOnly,
-                textStyle = textStyle,
-                cursorBrush = SolidColor(colors.primary),
-                visualTransformation = visual,
-                onTextLayout = onTextLayout,
-                modifier = fieldModifier
-                    .bringIntoViewRequester(selectionRequester)
-                    .editorCaret(caretBounds)
-            )
+            val providers = if (trackingContextMenuProvider != null) {
+                arrayOf(
+                    LocalTextContextMenuToolbarProvider provides trackingContextMenuProvider,
+                    LocalTextToolbar provides trackingTextToolbar
+                )
+            } else {
+                arrayOf(LocalTextToolbar provides trackingTextToolbar)
+            }
+            CompositionLocalProvider(*providers) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = { next ->
+                        if (next.text != value.text || next.selection.collapsed) {
+                            movement = null
+                            activeMove = null
+                            lastAutoSelection = null
+                            edgeScrollActive = false
+                        } else if (next.selection != lastAutoSelection) {
+                            val move = SelectionMove.between(value, next)
+                            movement = move
+                            activeMove = move
+                            if (move != null) {
+                                val layout = textLayoutResult
+                                if (layout != null && layout.layoutInput.text.text == next.text) {
+                                    val caret = layout.getCursorRect(move.offset.coerceIn(0, next.text.length))
+                                    activeAnchorX = caret.left
+                                    val velocity = computeEdgeScrollVelocityPxPerSec(
+                                        caretTopInViewport = caret.top + topPaddingPx - vScroll.value,
+                                        caretBottomInViewport = caret.bottom + topPaddingPx - vScroll.value,
+                                        viewportHeight = vScroll.viewportSize.toFloat(),
+                                        edgeZonePx = edgeZonePx,
+                                        minSpeedPxPerSec = minSpeedPxPerSec,
+                                        maxSpeedPxPerSec = maxSpeedPxPerSec
+                                    )
+                                    edgeScrollActive = velocity != 0f && !toolbarVisible && windowFocused
+                                } else {
+                                    edgeScrollActive = false
+                                }
+                            } else {
+                                edgeScrollActive = false
+                            }
+                        }
+                        onValueChange(next)
+                    },
+                    readOnly = readOnly,
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(colors.primary),
+                    visualTransformation = visual,
+                    onTextLayout = onTextLayout,
+                    modifier = fieldModifier
+                        .bringIntoViewRequester(selectionRequester)
+                        .editorCaret(caretBounds)
+                )
+            }
         }
         KtSmartEditorScrollbar(
             scrollState = vScroll,

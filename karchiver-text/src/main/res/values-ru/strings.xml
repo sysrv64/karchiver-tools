@@ -73,4 +73,8 @@
     <string name="kt_encoding_open">При выборе другой кодировки файл откроется заново.</string>
     <string name="kt_encoding_save">Выберите кодировку для следующего сохранения.</string>
     <string name="kt_backend_unavailable">Файловая служба недоступна. Откройте документ заново из KArchiver.</string>
+    <string name="kt_restore_position">Восстановление позиции</string>
+    <string name="kt_restore_reading">Позиция чтения</string>
+    <string name="kt_restore_cursor">Курсор</string>
+    <string name="kt_restore_off">Выкл</string>
 </resources>

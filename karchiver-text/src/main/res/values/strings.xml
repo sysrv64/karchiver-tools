@@ -74,4 +74,8 @@
     <string name="kt_encoding_open">Selecting a different encoding reopens the file.</string>
     <string name="kt_encoding_save">Choose an encoding for the next save.</string>
     <string name="kt_backend_unavailable">The file service is unavailable. Reopen the document from KArchiver.</string>
+    <string name="kt_restore_position">Restore position</string>
+    <string name="kt_restore_reading">Reading position</string>
+    <string name="kt_restore_cursor">Cursor</string>
+    <string name="kt_restore_off">Off</string>
 </resources>

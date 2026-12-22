@@ -73,4 +73,8 @@
     <string name="kt_encoding_open">选择其他编码将重新打开文件。</string>
     <string name="kt_encoding_save">选择下次保存使用的编码。</string>
     <string name="kt_backend_unavailable">文件服务不可用。请从 KArchiver 重新打开文档。</string>
+    <string name="kt_restore_position">恢复阅读位置</string>
+    <string name="kt_restore_reading">阅读位置</string>
+    <string name="kt_restore_cursor">光标位置</string>
+    <string name="kt_restore_off">关闭</string>
 </resources>

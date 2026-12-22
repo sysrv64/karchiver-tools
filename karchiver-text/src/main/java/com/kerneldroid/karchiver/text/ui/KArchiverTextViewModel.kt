@@ -57,6 +57,16 @@ class KArchiverTextViewModel : ViewModel() {
     var replaceQuery by mutableStateOf("")
     var searchCaseSensitive by mutableStateOf(false)
 
+    internal val previewCache = com.kerneldroid.karchiver.text.format.ParsedPreviewCache()
+    internal var pendingEditRestore by mutableStateOf<Pair<Int, Int>?>(null)
+    internal var pendingPreviewRestore by mutableStateOf<Pair<Int, Int>?>(null)
+    internal var lastSavedEditLine: Int = 0
+    internal var lastSavedEditOffsetPx: Int = 0
+    internal var lastSavedPreviewIndex: Int = 0
+    internal var lastSavedPreviewOffsetPx: Int = 0
+    internal var hasScrolledEditSinceOpen: Boolean = false
+    internal var positionRestoredForKey: String? = null
+
     fun setInitialPassword(chars: CharArray?) {
         initialPassword?.fill('\u0000')
         initialPassword = chars
