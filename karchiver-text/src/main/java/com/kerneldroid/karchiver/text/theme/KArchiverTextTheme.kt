@@ -4,7 +4,9 @@ import android.app.Activity
 import android.os.Build
 import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -45,6 +47,24 @@ private object InstantTextMotionScheme : MotionScheme {
     override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
     override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
     override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+}
+
+// Balanced M3 Expressive motion scheme: retains lively spring physics on small controls
+// while raising spatial damping (0.78-0.88) to avoid jarring wobble on large surfaces.
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private object KArchiverTextMotionScheme : MotionScheme {
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = 0.78f, stiffness = 800f)
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = 0.85f, stiffness = 520f)
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = 0.88f, stiffness = 340f)
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 3800f)
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f)
 }
 
 val KArchiverTextTypography = Typography(
@@ -141,7 +161,7 @@ fun KArchiverTextTheme(
     CompositionLocalProvider(LocalTextAppearance provides appearance) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
-            motionScheme = if (appearance.microAnimations) MotionScheme.expressive() else InstantTextMotionScheme,
+            motionScheme = if (appearance.microAnimations) KArchiverTextMotionScheme else InstantTextMotionScheme,
             typography = KArchiverTextTypography,
             shapes = if (appearance.equalShapes) EqualTextShapes else KArchiverTextShapes,
             content = content

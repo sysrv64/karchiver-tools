@@ -52,9 +52,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -217,7 +219,7 @@ private fun tryCoalescePatch(prev: UndoPatch, next: UndoPatch, elapsedMs: Long):
     return null
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KArchiverTextScreen(
     initialSource: TextDocumentSource?,
@@ -1287,10 +1289,12 @@ fun KArchiverTextScreen(
                                 color = colors.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                val symbolScrollState = rememberScrollState()
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
+                                        .horizontalEdgeFade(symbolScrollState)
+                                        .horizontalScroll(symbolScrollState)
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1525,9 +1529,17 @@ fun KArchiverTextScreen(
                 }
 
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Intentional single-line horizontal scroll keeps the tools sheet compact while
+                    // edge fades signal additional format chips off-screen.
+                    val formatListState = rememberLazyListState()
+                    LazyRow(
+                        state = formatListState,
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(formatListState),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(TextFormat.entries) { fmt ->
                             FilterChip(
+                                shapes = FilterChipDefaults.shapes(),
                                 selected = session.format == fmt,
                                 onClick = {
                                     val updated = session.copy(format = fmt)
@@ -1600,7 +1612,12 @@ fun KArchiverTextScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.kt_restore_position), style = MaterialTheme.typography.labelLarge)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val restoreListState = rememberLazyListState()
+                        LazyRow(
+                            state = restoreListState,
+                            modifier = Modifier.fillMaxWidth().horizontalEdgeFade(restoreListState),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             items(RestorePositionMode.entries) { mode ->
                                 val labelRes = when (mode) {
                                     RestorePositionMode.READING -> R.string.kt_restore_reading
@@ -1608,6 +1625,7 @@ fun KArchiverTextScreen(
                                     RestorePositionMode.OFF -> R.string.kt_restore_off
                                 }
                                 FilterChip(
+                                    shapes = FilterChipDefaults.shapes(),
                                     selected = restorePositionMode == mode,
                                     onClick = {
                                         restorePositionMode = mode
@@ -1647,9 +1665,15 @@ fun KArchiverTextScreen(
                     )
                 }
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val encodingListState = rememberLazyListState()
+                    LazyRow(
+                        state = encodingListState,
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(encodingListState),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(listOf("UTF-8", "UTF-16LE", "UTF-16BE", "Windows-1251", "ISO-8859-1")) { cs ->
                             FilterChip(
+                                shapes = FilterChipDefaults.shapes(),
                                 selected = session.charsetName.equals(cs, ignoreCase = true),
                                 enabled = !saving,
                                 onClick = { selectCharset(cs) },
@@ -1663,9 +1687,17 @@ fun KArchiverTextScreen(
                     Text(stringResource(R.string.kt_line_endings), style = MaterialTheme.typography.labelLarge)
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val lineEndingScroll = rememberScrollState()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalEdgeFade(lineEndingScroll)
+                            .horizontalScroll(lineEndingScroll),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         LineEnding.entries.forEach { le ->
                             FilterChip(
+                                shapes = FilterChipDefaults.shapes(),
                                 selected = session.lineEnding == le,
                                 enabled = !session.accessMode.isReadOnly,
                                 onClick = {
@@ -2177,8 +2209,12 @@ private fun FindReplaceBar(
             if (maxWidth < 460.dp) {
                 Column {
                     SearchTextField(query, onQueryChange, findHint, counter, onFindNext, Modifier.fillMaxWidth())
+                    val findControlsScroll = rememberScrollState()
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalEdgeFade(findControlsScroll)
+                            .horizontalScroll(findControlsScroll),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) { controls() }
                 }
