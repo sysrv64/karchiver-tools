@@ -388,19 +388,82 @@ internal fun TextPreviewPane(
             }
         }
         TextFormat.JSON -> {
-            LaunchedEffect(initialBlockRestore, initialSourceLine) {
-                if (initialBlockRestore != null || initialSourceLine != null) {
+            val formattedState by produceState<Result<String>?>(null, text) {
+                value = withContext(Dispatchers.Default) { JsonTools.format(text) }
+            }
+            val formattedResult = formattedState
+            val tooLarge = formattedResult?.exceptionOrNull() is DocumentTooLarge
+            val validationError = formattedResult?.exceptionOrNull()?.let { it.message ?: "Invalid JSON" }
+            val pretty = formattedResult?.getOrNull() ?: text
+            val prettyLines = remember(pretty) { pretty.split('\n') }
+            val highlightedLines = remember(pretty, prettyLines, colors) {
+                if (pretty.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
+                    prettyLines.map { line -> highlightText(line, TextFormat.JSON, colors) }
+                } else {
+                    prettyLines.map { AnnotatedString(it) }
+                }
+            }
+            var showValidBanner by remember(text, formattedResult) {
+                mutableStateOf(formattedResult != null && validationError == null && !tooLarge)
+            }
+            LaunchedEffect(text, formattedResult) {
+                if (formattedResult != null && validationError == null && !tooLarge) {
+                    delay(2200L)
+                    showValidBanner = false
+                }
+            }
+            LaunchedEffect(formattedResult, prettyLines.size, initialBlockRestore, initialSourceLine) {
+                if (formattedResult == null) return@LaunchedEffect
+                val restore = initialBlockRestore
+                val srcLine = initialSourceLine
+                if (restore != null) {
+                    val safeIdx = restore.first.coerceIn(0, (prettyLines.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIdx, restore.second.coerceAtLeast(0))
+                    onInitialScrollApplied()
+                } else if (srcLine != null) {
+                    val safeIdx = srcLine.coerceIn(0, (prettyLines.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIdx)
                     onInitialScrollApplied()
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item(key = "json_preview") {
-                    key(text) { JsonPreviewContent(text, onFormatJson, onMinifyJson) }
+            if (formattedResult == null) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else {
+                val jsonHScroll = rememberScrollState()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showValidBanner || validationError != null || tooLarge,
+                        enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+                    ) {
+                        JsonStatusBanner(
+                            tooLarge = tooLarge,
+                            validationError = validationError,
+                            onFormatJson = onFormatJson,
+                            onMinifyJson = onMinifyJson,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 36.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        itemsIndexed(highlightedLines, key = { idx, _ -> idx }) { _, line ->
+                            SelectionContainer {
+                                Text(
+                                    text = line,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(jsonHScroll)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -727,83 +790,47 @@ private fun renderLatexMath(expr: String): String {
 }
 
 @Composable
-private fun JsonPreviewContent(
-    raw: String,
+private fun JsonStatusBanner(
+    tooLarge: Boolean,
+    validationError: String?,
     onFormatJson: (() -> Unit)?,
-    onMinifyJson: (() -> Unit)?
+    onMinifyJson: (() -> Unit)?,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    val formatted by produceState<Result<String>?>(null, raw) {
-        value = withContext(Dispatchers.Default) { JsonTools.format(raw) }
-    }
-    val result = formatted
-    if (result == null) {
-        CircularProgressIndicator()
-        return
-    }
-    val tooLarge = result.exceptionOrNull() is DocumentTooLarge
-    val validationError = result.exceptionOrNull()?.let { it.message ?: "Invalid JSON" }
-    val pretty = result.getOrNull() ?: raw
-    val highlighted = remember(pretty, colors) {
-        if (pretty.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
-            highlightText(pretty, TextFormat.JSON, colors)
-        } else {
-            AnnotatedString(pretty)
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = if (validationError == null) colors.secondaryContainer else colors.errorContainer,
-            modifier = Modifier.fillMaxWidth()
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (validationError == null) colors.secondaryContainer else colors.errorContainer,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = when {
-                        tooLarge -> stringResource(R.string.kt_preview_limit)
-                        validationError == null -> stringResource(R.string.kt_json_valid)
-                        else -> stringResource(R.string.kt_json_invalid, validationError)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (validationError == null) colors.onSecondaryContainer else colors.onErrorContainer,
-                    modifier = Modifier.weight(1f)
-                )
-                if (validationError == null || tooLarge) {
-                    Row {
-                        if (onFormatJson != null && !tooLarge) {
-                            TextButton(onClick = onFormatJson) {
-                                Text(stringResource(R.string.kt_json_format))
-                            }
+            Text(
+                text = when {
+                    tooLarge -> stringResource(R.string.kt_preview_limit)
+                    validationError == null -> stringResource(R.string.kt_json_valid)
+                    else -> stringResource(R.string.kt_json_invalid, validationError)
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (validationError == null) colors.onSecondaryContainer else colors.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (validationError == null || tooLarge) {
+                Row {
+                    if (onFormatJson != null && !tooLarge) {
+                        TextButton(onClick = onFormatJson) {
+                            Text(stringResource(R.string.kt_json_format))
                         }
-                        if (onMinifyJson != null) {
-                            TextButton(onClick = onMinifyJson) {
-                                Text(stringResource(R.string.kt_json_minify))
-                            }
+                    }
+                    if (onMinifyJson != null) {
+                        TextButton(onClick = onMinifyJson) {
+                            Text(stringResource(R.string.kt_json_minify))
                         }
                     }
                 }
-            }
-        }
-
-        SelectionContainer {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = highlighted,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .padding(12.dp)
-                        .horizontalScroll(rememberScrollState())
-                )
             }
         }
     }

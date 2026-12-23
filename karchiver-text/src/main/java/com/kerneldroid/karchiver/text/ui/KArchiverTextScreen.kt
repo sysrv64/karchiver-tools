@@ -354,7 +354,6 @@ fun KArchiverTextScreen(
                     val blocks = viewModel.previewCache.peekLatex(fieldValue.text)
                     if (blocks != null) findSourceLineForPreviewBlock(blocks, blockIdx) else null
                 }
-                TextFormat.JSON -> null
                 else -> blockIdx
             }
             if (sourceLine != null) {
