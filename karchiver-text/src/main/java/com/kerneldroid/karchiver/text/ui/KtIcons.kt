@@ -372,6 +372,53 @@ internal object KtIcons {
         }
     }
 
+    val CheckCircle: ImageVector by lazy {
+        icon("CheckCircle") {
+            moveTo(12f, 2f)
+            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+            reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+            reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+            close()
+            moveTo(9.29f, 16.29f)
+            lineTo(5.7f, 12.7f)
+            curveToRelative(-0.39f, -0.39f, -0.39f, -1.02f, 0f, -1.41f)
+            curveToRelative(0.39f, -0.39f, 1.02f, -0.39f, 1.41f, 0f)
+            lineTo(10f, 14.17f)
+            lineToRelative(6.88f, -6.88f)
+            curveToRelative(0.39f, -0.39f, 1.02f, -0.39f, 1.41f, 0f)
+            curveToRelative(0.39f, 0.39f, 0.39f, 1.02f, 0f, 1.41f)
+            lineToRelative(-7.59f, 7.59f)
+            curveToRelative(-0.38f, 0.39f, -1.02f, 0.39f, -1.41f, 0f)
+            close()
+        }
+    }
+
+    val ErrorOutline: ImageVector by lazy {
+        icon("ErrorOutline") {
+            moveTo(12f, 2f)
+            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+            reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+            reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+            close()
+            moveTo(12f, 13f)
+            curveToRelative(-0.55f, 0f, -1f, -0.45f, -1f, -1f)
+            verticalLineTo(8f)
+            curveToRelative(0f, -0.55f, 0.45f, -1f, 1f, -1f)
+            reflectiveCurveToRelative(1f, 0.45f, 1f, 1f)
+            verticalLineToRelative(4f)
+            curveToRelative(0f, 0.55f, -0.45f, 1f, -1f, 1f)
+            close()
+            moveTo(13f, 17f)
+            horizontalLineToRelative(-2f)
+            verticalLineToRelative(-2f)
+            horizontalLineToRelative(2f)
+            verticalLineToRelative(2f)
+            close()
+        }
+    }
+
     private inline fun icon(
         name: String,
         autoMirror: Boolean = false,

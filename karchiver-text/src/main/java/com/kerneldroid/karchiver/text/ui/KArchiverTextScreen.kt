@@ -13,9 +13,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,12 +28,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -87,10 +92,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
@@ -105,12 +113,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -130,11 +142,13 @@ import com.kerneldroid.karchiver.text.api.TextEditorSession
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.api.TextSessionStore
 import com.kerneldroid.karchiver.text.format.JsonTools
+import com.kerneldroid.karchiver.text.format.PrecomputedHighlightVisualTransformation
 import com.kerneldroid.karchiver.text.format.SyntaxHighlightVisualTransformation
 import com.kerneldroid.karchiver.text.format.TextPreviewPane
 import com.kerneldroid.karchiver.text.format.charOffsetForLogicalLine
 import com.kerneldroid.karchiver.text.format.detectTextFormat
 import com.kerneldroid.karchiver.text.format.findSourceLineForPreviewBlock
+import com.kerneldroid.karchiver.text.format.highlightText
 import com.kerneldroid.karchiver.text.format.logicalLineAtOffset
 import com.kerneldroid.karchiver.text.theme.LocalTextAppearance
 import java.nio.charset.CharacterCodingException
@@ -147,6 +161,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -396,30 +412,36 @@ fun KArchiverTextScreen(
         }
     }
 
-    LaunchedEffect(textLayoutResult, viewModel.pendingEditRestore, editorVScroll.maxValue, viewModel.previewMode) {
-        if (viewModel.previewMode) return@LaunchedEffect
-        val target = viewModel.pendingEditRestore ?: return@LaunchedEffect
-        val layout = textLayoutResult ?: return@LaunchedEffect
-        if (layout.layoutInput.text.text != fieldValue.text || layout.lineCount <= 0) return@LaunchedEffect
-        val needsScroll = target.first > 0 || target.second > 0
-        if (needsScroll && editorVScroll.maxValue <= 0) return@LaunchedEffect
-        val charOff = charOffsetForLogicalLine(fieldValue.text, target.first)
-        val visualLine = layout.getLineForOffset(charOff.coerceIn(0, layout.layoutInput.text.length))
-        val targetY = (layout.getLineTop(visualLine) + editorTopPaddingPx + target.second)
-            .roundToInt()
-            .coerceIn(0, editorVScroll.maxValue)
-        editorVScroll.scrollTo(targetY)
-        viewModel.pendingEditRestore = null
+    LaunchedEffect(viewModel.pendingEditRestore, viewModel.previewMode) {
+        if (viewModel.previewMode || viewModel.pendingEditRestore == null) return@LaunchedEffect
+        snapshotFlow { Triple(textLayoutResult, editorVScroll.maxValue, fieldValue.text) }
+            .collect { (layout, maxScroll, text) ->
+                val target = viewModel.pendingEditRestore ?: return@collect
+                if (layout == null || layout.layoutInput.text.text != text || layout.lineCount <= 0) return@collect
+                val needsScroll = target.first > 0 || target.second > 0
+                if (needsScroll && maxScroll <= 0) return@collect
+                val charOff = charOffsetForLogicalLine(text, target.first)
+                val visualLine = layout.getLineForOffset(charOff.coerceIn(0, layout.layoutInput.text.length))
+                val targetY = (layout.getLineTop(visualLine) + editorTopPaddingPx + target.second)
+                    .roundToInt()
+                    .coerceIn(0, maxScroll)
+                editorVScroll.scrollTo(targetY)
+                viewModel.pendingEditRestore = null
+            }
     }
 
-    LaunchedEffect(editorVScroll.isScrollInProgress, previewListState.isScrollInProgress) {
-        if (editorVScroll.isScrollInProgress && !viewModel.previewMode && viewModel.pendingEditRestore == null) {
-            viewModel.hasScrolledEditSinceOpen = true
-        }
-        if (!editorVScroll.isScrollInProgress && !previewListState.isScrollInProgress) {
-            delay(450L)
-            saveReadingPosition()
-        }
+    LaunchedEffect(editorVScroll, previewListState) {
+        snapshotFlow { editorVScroll.isScrollInProgress to previewListState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { (editScrolling, previewScrolling) ->
+                if (editScrolling && !viewModel.previewMode && viewModel.pendingEditRestore == null) {
+                    viewModel.hasScrolledEditSinceOpen = true
+                }
+                if (!editScrolling && !previewScrolling) {
+                    delay(450L)
+                    saveReadingPosition()
+                }
+            }
     }
 
     DisposableEffect(lifecycle) {
@@ -435,8 +457,8 @@ fun KArchiverTextScreen(
         }
     }
 
-    fun showNotice(message: String) {
-        scope.launch { snackbar.showSnackbar(message) }
+    fun showNotice(message: String, tone: KtSnackbarTone = KtSnackbarTone.DEFAULT) {
+        scope.launch { snackbar.showTonedSnackbar(message, tone = tone) }
     }
 
     fun documentError(error: Throwable, charset: String? = null): String = when (error) {
@@ -718,11 +740,14 @@ fun KArchiverTextScreen(
         // even after ON_DESTROY. Never publish that synthetic change to the next screen.
         if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         val s = currentSession ?: return
-        if (newValue.text == fieldValue.text) {
+        val textUnchanged = newValue.text === fieldValue.text ||
+            (newValue.text.length == fieldValue.text.length && newValue.text == fieldValue.text)
+        if (textUnchanged) {
             fieldValue = newValue
             val range = newValue.selection
-            if (range.start != s.cursorStart || range.end != s.cursorEnd) {
-                ownSession(s.copy(cursorStart = range.start, cursorEnd = range.end))
+            val retained = viewModel.retainedView.session ?: s
+            if (range.start != retained.cursorStart || range.end != retained.cursorEnd) {
+                viewModel.retainedView.publish(retained.copy(cursorStart = range.start, cursorEnd = range.end))
                 viewModel.lastUndoEditMillis = 0L
             }
             return
@@ -924,15 +949,22 @@ fun KArchiverTextScreen(
                 updateSessionText(change)
                 viewModel.lastUndoEditMillis = 0L
                 scrollToOffset(change.selection.min)
-                if (isJson) showToolsSheet = false
+                if (isJson) {
+                    showToolsSheet = false
+                    showNotice(resources.getString(R.string.kt_json_valid), KtSnackbarTone.SUCCESS)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (isJson) showToolsSheet = false
-                showNotice(
-                    if (isJson && e !is DocumentTooLarge) resources.getString(R.string.kt_json_invalid, documentError(e))
-                    else documentError(e)
-                )
+                if (isJson && e !is DocumentTooLarge) {
+                    showNotice(
+                        resources.getString(R.string.kt_json_invalid, documentError(e)),
+                        KtSnackbarTone.ERROR
+                    )
+                } else {
+                    showNotice(documentError(e), KtSnackbarTone.ERROR)
+                }
             } finally {
                 transforming = false
             }
@@ -1250,12 +1282,14 @@ fun KArchiverTextScreen(
                                             pendingPreviewSourceLine = null
                                             viewModel.pendingPreviewRestore = null
                                         },
-                                        onFormatJson = if (session.format == TextFormat.JSON && !session.accessMode.isReadOnly) {
-                                            { changeJson(pretty = true) }
-                                        } else null,
-                                        onMinifyJson = if (session.format == TextFormat.JSON && !session.accessMode.isReadOnly) {
-                                            { changeJson(pretty = false) }
-                                        } else null
+                                        onSyntaxNotice = { message, isValid ->
+                                            val tone = when (isValid) {
+                                                true -> KtSnackbarTone.SUCCESS
+                                                false -> KtSnackbarTone.ERROR
+                                                null -> KtSnackbarTone.DEFAULT
+                                            }
+                                            showNotice(message, tone)
+                                        }
                                     )
                                 }
                                 else -> {
@@ -1833,21 +1867,96 @@ private fun EditorCanvas(
     onTextLayout: (TextLayoutResult) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val visual = remember(format, colors, searchQuery, searchCaseSensitive) {
-        SyntaxHighlightVisualTransformation(format, colors, searchQuery, searchCaseSensitive)
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val textStyle = remember(bodyMedium, monospace, fontSizeSp, colors.onSurface) {
+        bodyMedium.copy(
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.45f).sp,
+            color = colors.onSurface
+        )
     }
-    val textStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-        fontSize = fontSizeSp.sp,
-        lineHeight = (fontSizeSp * 1.45f).sp,
-        color = colors.onSurface
-    )
+    val gutterStyle = remember(textStyle, colors.onSurfaceVariant) {
+        textStyle.copy(
+            fontFamily = FontFamily.Monospace,
+            color = colors.onSurfaceVariant.copy(alpha = 0.55f)
+        )
+    }
+
+    val rawText = value.text
+    val needsHighlight = (format != TextFormat.PLAIN && rawText.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) ||
+        searchQuery.isNotEmpty()
+    val highlightedPair by produceState<Pair<String, AnnotatedString>?>(
+        initialValue = if (needsHighlight && rawText.length <= 4_000) {
+            rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
+        } else {
+            null
+        },
+        key1 = rawText,
+        key2 = format,
+        key3 = colors
+    ) {
+        if (!needsHighlight) {
+            this.value = null
+            return@produceState
+        }
+        val current = this.value
+        if (current != null && current.first === rawText) return@produceState
+        if (rawText.length > 4_000) {
+            delay(90L)
+        }
+        this.value = withContext(Dispatchers.Default) {
+            rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
+        }
+    }
+    // Re-run highlight on search query / case changes without blocking typing.
+    val searchHighlighted by produceState<Pair<String, AnnotatedString>?>(
+        initialValue = null,
+        key1 = rawText,
+        key2 = searchQuery,
+        key3 = searchCaseSensitive
+    ) {
+        if (searchQuery.isEmpty()) {
+            this.value = null
+            return@produceState
+        }
+        if (rawText.length > 4_000) delay(60L)
+        this.value = withContext(Dispatchers.Default) {
+            rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
+        }
+    }
+    val activeHighlight = if (searchQuery.isNotEmpty()) searchHighlighted else highlightedPair
+    val visual = remember(activeHighlight) {
+        if (activeHighlight != null) {
+            PrecomputedHighlightVisualTransformation(activeHighlight.first, activeHighlight.second)
+        } else {
+            PrecomputedHighlightVisualTransformation(null, null)
+        }
+    }
+
+    val lineStarts by produceState(
+        initialValue = if (rawText.length <= 8_192) buildLineStarts(rawText) else intArrayOf(0),
+        key1 = rawText
+    ) {
+        if (rawText.length <= 8_192) {
+            this.value = buildLineStarts(rawText)
+        } else {
+            this.value = withContext(Dispatchers.Default) { buildLineStarts(rawText) }
+        }
+    }
 
     val density = LocalDensity.current
     val edgeZonePx = with(density) { 56.dp.toPx() }
     val minSpeedPxPerSec = with(density) { 120.dp.toPx() }
     val maxSpeedPxPerSec = with(density) { 520.dp.toPx() }
     val topPaddingPx = with(density) { 12.dp.toPx() }
+    val editorFocusRequester = remember { FocusRequester() }
+    val editorKeyboardOptions = remember {
+        KeyboardOptions(
+            autoCorrectEnabled = false,
+            capitalization = KeyboardCapitalization.None
+        )
+    }
 
     val selectionRequester = remember { BringIntoViewRequester() }
     var movement by remember { mutableStateOf<SelectionMove?>(null) }
@@ -2013,8 +2122,18 @@ private fun EditorCanvas(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val minFieldHeight = (maxHeight - 24.dp).coerceAtLeast(120.dp)
+    val emptyAreaInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                enabled = !readOnly,
+                indication = null,
+                interactionSource = emptyAreaInteraction
+            ) {
+                runCatching { editorFocusRequester.requestFocus() }
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -2023,23 +2142,18 @@ private fun EditorCanvas(
                 .padding(vertical = 12.dp)
         ) {
             if (showLineNumbers) {
-                val gutterText = remember(value.text, textLayoutResult, wordWrap) {
-                    buildGutterText(value.text, if (wordWrap) textLayoutResult else null)
-                }
-                Text(
-                    text = gutterText,
-                    style = textStyle.copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.onSurfaceVariant.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier
-                        .widthIn(min = 38.dp)
-                        .padding(start = 10.dp, end = 8.dp)
+                LineNumberGutterCanvas(
+                    lineStarts = lineStarts,
+                    textLength = rawText.length,
+                    textLayoutResult = textLayoutResult,
+                    vScroll = vScroll,
+                    topPaddingPx = topPaddingPx,
+                    style = gutterStyle
                 )
             }
             val fieldModifier = Modifier
                 .weight(1f)
-                .heightIn(min = minFieldHeight)
+                .heightIn(min = 240.dp)
                 .padding(start = 10.dp, end = 14.dp)
                 .let { if (wordWrap) it else it.horizontalScroll(hScroll) }
             val providers = if (trackingContextMenuProvider != null) {
@@ -2054,7 +2168,9 @@ private fun EditorCanvas(
                 BasicTextField(
                     value = value,
                     onValueChange = { next ->
-                        if (next.text != value.text || next.selection.collapsed) {
+                        val textChanged = next.text !== value.text &&
+                            (next.text.length != value.text.length || next.text != value.text)
+                        if (textChanged || next.selection.collapsed) {
                             movement = null
                             activeMove = null
                             lastAutoSelection = null
@@ -2088,10 +2204,12 @@ private fun EditorCanvas(
                     },
                     readOnly = readOnly,
                     textStyle = textStyle,
+                    keyboardOptions = editorKeyboardOptions,
                     cursorBrush = SolidColor(colors.primary),
                     visualTransformation = visual,
                     onTextLayout = onTextLayout,
                     modifier = fieldModifier
+                        .focusRequester(editorFocusRequester)
                         .bringIntoViewRequester(selectionRequester)
                         .editorCaret(caretBounds)
                 )
@@ -2099,43 +2217,95 @@ private fun EditorCanvas(
         }
         KtSmartEditorScrollbar(
             scrollState = vScroll,
-            text = value.text,
+            text = rawText,
             textLayoutResult = textLayoutResult,
             searchMatches = searchMatches,
             currentMatchIndex = currentMatchIndex,
+            precomputedLineStarts = lineStarts,
             modifier = Modifier.fillMaxSize()
         )
     }
 }
 
-private fun buildGutterText(text: String, layout: TextLayoutResult?): String {
-    if (layout == null || layout.layoutInput.text.text != text) {
-        val lineCount = text.count { it == '\n' } + 1
-        return (1..lineCount).joinToString("\n")
+/**
+ * Virtualized line-number gutter drawn directly on a Canvas.
+ * Measures and renders only the logical lines currently intersecting the scroll viewport
+ * (O(visible lines) in the draw phase) instead of laying out a second giant Text paragraph.
+ */
+@Composable
+private fun LineNumberGutterCanvas(
+    lineStarts: IntArray,
+    textLength: Int,
+    textLayoutResult: TextLayoutResult?,
+    vScroll: ScrollState,
+    topPaddingPx: Float,
+    style: androidx.compose.ui.text.TextStyle
+) {
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer(cacheSize = 128)
+    val totalLines = lineStarts.size.coerceAtLeast(1)
+    val digits = remember(totalLines) { totalLines.toString().length.coerceAtLeast(3) }
+    val gutterWidth = remember(digits, style, density) {
+        val sample = "9".repeat(digits)
+        val measuredPx = textMeasurer.measure(sample, style = style, maxLines = 1).size.width
+        with(density) { measuredPx.toDp() + 18.dp }.coerceAtLeast(38.dp)
     }
-    val sb = StringBuilder()
-    var lineNum = 1
-    var pos = 0
-    val len = text.length
-    val totalVisualLines = layout.lineCount
-    while (true) {
-        val nextNl = text.indexOf('\n', pos)
-        val lineEnd = if (nextNl >= 0) nextNl else len
-        val startVisual = layout.getLineForOffset(pos.coerceIn(0, len))
-        val endVisual = if (nextNl >= 0 && lineEnd + 1 <= len) {
-            (layout.getLineForOffset(lineEnd + 1) - 1).coerceAtLeast(startVisual)
+    val fallbackLineHeightPx = with(density) { style.lineHeight.toPx().coerceAtLeast(16f) }
+    val contentHeightDp = with(density) {
+        val layoutH = textLayoutResult?.size?.height?.toFloat()
+            ?: (totalLines * fallbackLineHeightPx)
+        layoutH.toDp().coerceAtLeast(240.dp)
+    }
+
+    Canvas(
+        modifier = Modifier
+            .width(gutterWidth)
+            .height(contentHeightDp)
+            .padding(start = 10.dp, end = 8.dp)
+    ) {
+        val scrollY = vScroll.value.toFloat()
+        val viewportH = vScroll.viewportSize.toFloat().let { if (it > 0f) it else size.height.coerceAtMost(2400f) }
+        val visibleTop = (scrollY - topPaddingPx - fallbackLineHeightPx * 2f).coerceAtLeast(0f)
+        val visibleBottom = (scrollY - topPaddingPx + viewportH + fallbackLineHeightPx * 2f).coerceAtMost(size.height)
+        val layout = textLayoutResult
+        if (layout != null && layout.lineCount > 0 && layout.layoutInput.text.length == textLength) {
+            val maxVisual = layout.lineCount - 1
+            val firstVisual = layout.getLineForVerticalPosition(visibleTop).coerceIn(0, maxVisual)
+            val lastVisual = layout.getLineForVerticalPosition(visibleBottom).coerceIn(firstVisual, maxVisual)
+            val firstLogical = (logicalLineForCharOffset(lineStarts, layout.getLineStart(firstVisual)) - 1)
+                .coerceIn(0, lineStarts.lastIndex)
+            val lastLogical = (logicalLineForCharOffset(lineStarts, layout.getLineEnd(lastVisual)) - 1)
+                .coerceIn(firstLogical, lineStarts.lastIndex)
+            val textLen = layout.layoutInput.text.length
+            for (logicalIdx in firstLogical..lastLogical) {
+                val charStart = lineStarts[logicalIdx].coerceIn(0, textLen)
+                val visualLine = layout.getLineForOffset(charStart)
+                val y = layout.getLineTop(visualLine)
+                if (y > visibleBottom) break
+                if (y + fallbackLineHeightPx < visibleTop) continue
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = (logicalIdx + 1).toString(),
+                    topLeft = Offset(0f, y),
+                    style = style,
+                    maxLines = 1
+                )
+            }
         } else {
-            (totalVisualLines - 1).coerceAtLeast(startVisual)
+            val firstIdx = (visibleTop / fallbackLineHeightPx).toInt().coerceIn(0, lineStarts.lastIndex)
+            val lastIdx = (visibleBottom / fallbackLineHeightPx).toInt().coerceIn(firstIdx, lineStarts.lastIndex)
+            for (logicalIdx in firstIdx..lastIdx) {
+                val y = logicalIdx * fallbackLineHeightPx
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = (logicalIdx + 1).toString(),
+                    topLeft = Offset(0f, y),
+                    style = style,
+                    maxLines = 1
+                )
+            }
         }
-        if (lineNum > 1) sb.append('\n')
-        sb.append(lineNum)
-        val extraVisual = (endVisual - startVisual).coerceAtLeast(0)
-        repeat(extraVisual) { sb.append('\n') }
-        if (nextNl < 0) break
-        lineNum++
-        pos = nextNl + 1
     }
-    return sb.toString()
 }
 
 @Composable

@@ -28,6 +28,36 @@ fun detectTextFormat(fileName: String): TextFormat {
     }
 }
 
+/**
+ * Zero-work VisualTransformation that applies a background-computed [AnnotatedString]
+ * whenever its text matches the live editor buffer, keeping the UI thread free of regexes.
+ */
+class PrecomputedHighlightVisualTransformation(
+    private val highlightedRaw: String?,
+    private val highlighted: AnnotatedString?
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val pre = highlighted
+        val raw = text.text
+        if (pre != null && (raw === highlightedRaw || (raw.length == highlightedRaw?.length && raw == highlightedRaw))) {
+            return TransformedText(pre, OffsetMapping.Identity)
+        }
+        return TransformedText(text, OffsetMapping.Identity)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PrecomputedHighlightVisualTransformation) return false
+        return highlightedRaw === other.highlightedRaw && highlighted === other.highlighted
+    }
+
+    override fun hashCode(): Int {
+        var result = highlightedRaw?.hashCode() ?: 0
+        result = 31 * result + (highlighted?.hashCode() ?: 0)
+        return result
+    }
+}
+
 class SyntaxHighlightVisualTransformation(
     private val format: TextFormat,
     private val colors: ColorScheme,
@@ -43,7 +73,7 @@ class SyntaxHighlightVisualTransformation(
         if (format == TextFormat.PLAIN && searchQuery.isEmpty()) {
             return TransformedText(text, OffsetMapping.Identity)
         }
-        if (raw == cachedRaw && cachedResult != null) {
+        if (cachedResult != null && (raw === cachedRaw || (raw.length == cachedRaw?.length && raw == cachedRaw))) {
             return cachedResult!!
         }
         val highlighted = if (raw.length <= HIGHLIGHT_CHAR_LIMIT) {
@@ -59,6 +89,7 @@ class SyntaxHighlightVisualTransformation(
 
     companion object {
         const val HIGHLIGHT_CHAR_LIMIT = 40_000
+        const val MAX_HIGHLIGHT_SPANS = 2_000
     }
 }
 
@@ -70,14 +101,16 @@ fun highlightText(
     searchCaseSensitive: Boolean = false
 ): AnnotatedString = buildAnnotatedString {
     append(raw)
-    when (format) {
-        TextFormat.MARKDOWN -> applyMarkdownSpans(this, raw, colors)
-        TextFormat.LATEX -> applyLatexSpans(this, raw, colors)
-        TextFormat.JSON -> applyJsonSpans(this, raw, colors)
-        TextFormat.XML_HTML -> applyXmlSpans(this, raw, colors)
-        TextFormat.YAML_INI -> applyYamlIniSpans(this, raw, colors)
-        TextFormat.CODE -> applyCodeSpans(this, raw, colors)
-        TextFormat.PLAIN -> Unit
+    if (raw.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
+        when (format) {
+            TextFormat.MARKDOWN -> applyMarkdownSpans(this, raw, colors)
+            TextFormat.LATEX -> applyLatexSpans(this, raw, colors)
+            TextFormat.JSON -> applyJsonSpans(this, raw, colors)
+            TextFormat.XML_HTML -> applyXmlSpans(this, raw, colors)
+            TextFormat.YAML_INI -> applyYamlIniSpans(this, raw, colors)
+            TextFormat.CODE -> applyCodeSpans(this, raw, colors)
+            TextFormat.PLAIN -> Unit
+        }
     }
     if (searchQuery.isNotEmpty()) {
         val matchBg = colors.tertiaryContainer
@@ -201,29 +234,39 @@ private val JSON_STR_ALL_RE = Regex("\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"")
 private val JSON_NUM_RE = Regex("(?<=[:\\[,\\s])-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?")
 private val JSON_BOOL_RE = Regex("\\b(true|false|null)\\b")
 
+private class SpanBudget(private var remaining: Int = SyntaxHighlightVisualTransformation.MAX_HIGHLIGHT_SPANS) {
+    fun add(b: AnnotatedString.Builder, style: SpanStyle, start: Int, end: Int): Boolean {
+        if (remaining <= 0) return false
+        remaining--
+        b.addStyle(style, start, end)
+        return true
+    }
+}
+
 private fun applyJsonSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
+    val budget = SpanBudget()
     val stringRanges = ArrayList<IntRange>()
-    JSON_STR_ALL_RE.findAll(raw).forEach { m ->
+    val keyStyle = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium)
+    val strStyle = SpanStyle(color = colors.tertiary)
+    val numStyle = SpanStyle(color = colors.secondary)
+    val boolStyle = SpanStyle(color = colors.error, fontWeight = FontWeight.Medium)
+    for (m in JSON_STR_ALL_RE.findAll(raw)) {
         val start = m.range.first
         val end = m.range.last + 1
         stringRanges.add(start until end)
         var after = end
         while (after < raw.length && raw[after].isWhitespace()) after++
         val isKey = after < raw.length && raw[after] == ':'
-        if (isKey) {
-            b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), start, end)
-        } else {
-            b.addStyle(SpanStyle(color = colors.tertiary), start, end)
+        if (!budget.add(b, if (isKey) keyStyle else strStyle, start, end)) return
+    }
+    for (m in JSON_NUM_RE.findAll(raw)) {
+        if (!isInsideAnyRange(m.range.first, stringRanges)) {
+            if (!budget.add(b, numStyle, m.range.first, m.range.last + 1)) return
         }
     }
-    JSON_NUM_RE.findAll(raw).forEach { m ->
+    for (m in JSON_BOOL_RE.findAll(raw)) {
         if (!isInsideAnyRange(m.range.first, stringRanges)) {
-            b.addStyle(SpanStyle(color = colors.secondary), m.range.first, m.range.last + 1)
-        }
-    }
-    JSON_BOOL_RE.findAll(raw).forEach { m ->
-        if (!isInsideAnyRange(m.range.first, stringRanges)) {
-            b.addStyle(SpanStyle(color = colors.error, fontWeight = FontWeight.Medium), m.range.first, m.range.last + 1)
+            if (!budget.add(b, boolStyle, m.range.first, m.range.last + 1)) return
         }
     }
 }
@@ -234,21 +277,22 @@ private val XML_ATTR_RE = Regex("\\b[A-Za-z0-9:_-]+(?==)")
 private val XML_STR_RE = Regex("\"[^\"]*\"")
 
 private fun applyXmlSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
-    XML_TAG_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), m.range.first, m.range.last + 1)
+    val budget = SpanBudget()
+    val tagStyle = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium)
+    val attrStyle = SpanStyle(color = colors.secondary)
+    val strStyle = SpanStyle(color = colors.tertiary)
+    val commentStyle = SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal)
+    for (m in XML_TAG_RE.findAll(raw)) {
+        if (!budget.add(b, tagStyle, m.range.first, m.range.last + 1)) return
     }
-    XML_ATTR_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.secondary), m.range.first, m.range.last + 1)
+    for (m in XML_ATTR_RE.findAll(raw)) {
+        if (!budget.add(b, attrStyle, m.range.first, m.range.last + 1)) return
     }
-    XML_STR_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)
+    for (m in XML_STR_RE.findAll(raw)) {
+        if (!budget.add(b, strStyle, m.range.first, m.range.last + 1)) return
     }
-    XML_COMMENT_RE.findAll(raw).forEach { m ->
-        b.addStyle(
-            SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal),
-            m.range.first,
-            m.range.last + 1
-        )
+    for (m in XML_COMMENT_RE.findAll(raw)) {
+        if (!budget.add(b, commentStyle, m.range.first, m.range.last + 1)) return
     }
 }
 
@@ -257,19 +301,19 @@ private val CFG_SECTION_RE = Regex("^\\s*\\[[^\\]]+\\]\\s*$", RegexOption.MULTIL
 private val CFG_KEY_RE = Regex("^\\s*([A-Za-z0-9_.-]+)(?=\\s*[:=])", RegexOption.MULTILINE)
 
 private fun applyYamlIniSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
-    CFG_SECTION_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.secondary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+    val budget = SpanBudget()
+    val sectionStyle = SpanStyle(color = colors.secondary, fontWeight = FontWeight.Bold)
+    val keyStyle = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium)
+    val commentStyle = SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal)
+    for (m in CFG_SECTION_RE.findAll(raw)) {
+        if (!budget.add(b, sectionStyle, m.range.first, m.range.last + 1)) return
     }
-    CFG_KEY_RE.findAll(raw).forEach { m ->
-        val g = m.groups[1] ?: return@forEach
-        b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), g.range.first, g.range.last + 1)
+    for (m in CFG_KEY_RE.findAll(raw)) {
+        val g = m.groups[1] ?: continue
+        if (!budget.add(b, keyStyle, g.range.first, g.range.last + 1)) return
     }
-    CFG_COMMENT_RE.findAll(raw).forEach { m ->
-        b.addStyle(
-            SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal),
-            m.range.first,
-            m.range.last + 1
-        )
+    for (m in CFG_COMMENT_RE.findAll(raw)) {
+        if (!budget.add(b, commentStyle, m.range.first, m.range.last + 1)) return
     }
 }
 
@@ -279,43 +323,39 @@ private val CODE_SLASH_COMMENT_RE = Regex("//.*$", RegexOption.MULTILINE)
 private val CODE_HASH_COMMENT_RE = Regex("^\\s*#(?!include\\b|define\\b|ifdef\\b|ifndef\\b|endif\\b|pragma\\b|if\\b|else\\b|elif\\b).*$", RegexOption.MULTILINE)
 
 private fun applyCodeSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
+    val budget = SpanBudget()
+    val strStyle = SpanStyle(color = colors.tertiary)
+    val commentStyle = SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal)
+    val kwStyle = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium)
     val stringRanges = ArrayList<IntRange>()
-    CODE_STR_RE.findAll(raw).forEach { m ->
+    for (m in CODE_STR_RE.findAll(raw)) {
         val start = m.range.first
         val end = m.range.last + 1
         stringRanges.add(start until end)
-        b.addStyle(SpanStyle(color = colors.tertiary), start, end)
+        if (!budget.add(b, strStyle, start, end)) return
     }
     val commentRanges = ArrayList<IntRange>()
-    CODE_SLASH_COMMENT_RE.findAll(raw).forEach { m ->
+    for (m in CODE_SLASH_COMMENT_RE.findAll(raw)) {
         if (!isInsideAnyRange(m.range.first, stringRanges)) {
             val start = m.range.first
             val end = m.range.last + 1
             commentRanges.add(start until end)
-            b.addStyle(
-                SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal),
-                start,
-                end
-            )
+            if (!budget.add(b, commentStyle, start, end)) return
         }
     }
-    CODE_HASH_COMMENT_RE.findAll(raw).forEach { m ->
+    for (m in CODE_HASH_COMMENT_RE.findAll(raw)) {
         if (!isInsideAnyRange(m.range.first, stringRanges)) {
             val start = m.range.first
             val end = m.range.last + 1
             commentRanges.add(start until end)
-            b.addStyle(
-                SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal),
-                start,
-                end
-            )
+            if (!budget.add(b, commentStyle, start, end)) return
         }
     }
     commentRanges.sortBy { it.first }
-    CODE_KW_RE.findAll(raw).forEach { m ->
+    for (m in CODE_KW_RE.findAll(raw)) {
         val pos = m.range.first
         if (!isInsideAnyRange(pos, stringRanges) && !isInsideAnyRange(pos, commentRanges)) {
-            b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), pos, m.range.last + 1)
+            if (!budget.add(b, kwStyle, pos, m.range.last + 1)) return
         }
     }
 }

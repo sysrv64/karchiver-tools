@@ -217,7 +217,8 @@ internal fun KtSmartEditorScrollbar(
     textLayoutResult: TextLayoutResult?,
     searchMatches: List<IntRange>,
     currentMatchIndex: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    precomputedLineStarts: IntArray? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -230,7 +231,7 @@ internal fun KtSmartEditorScrollbar(
     }
     if (!canScroll) return
 
-    val lineStarts = remember(text) { buildLineStarts(text) }
+    val lineStarts = precomputedLineStarts ?: remember(text) { buildLineStarts(text) }
     val totalLines = lineStarts.size.coerceAtLeast(1)
 
     val matchFractions = remember(searchMatches, text.length, textLayoutResult) {
