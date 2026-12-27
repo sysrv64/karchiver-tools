@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +52,7 @@ import com.kerneldroid.karchiver.text.R
 import com.kerneldroid.karchiver.text.api.DocumentTooLarge
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.ui.KtSmartLazyScrollbar
+import com.kerneldroid.karchiver.text.ui.buildLineStarts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -71,6 +73,30 @@ internal data class IndexedPreviewBlock(
     val endLine: Int,
     val block: PreviewBlock
 )
+
+/**
+ * Only short JSON previews precompute highlighting. For larger documents use
+ * compact line offsets; creating an AnnotatedString per newline can exhaust
+ * the heap for a valid-size, malformed document with millions of empty lines.
+ */
+internal class JsonPreviewLines(private val raw: String, colors: ColorScheme) {
+    private val starts = buildLineStarts(raw)
+    private val styled = if (raw.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
+        List(starts.size) { index -> highlightText(lineAt(index), TextFormat.JSON, colors) }
+    } else null
+
+    val size: Int get() = starts.size
+
+    private fun lineAt(index: Int): String {
+        val start = starts[index]
+        val end = if (index == starts.lastIndex) raw.length else starts[index + 1] - 1
+        return raw.substring(start, end)
+    }
+
+    operator fun get(index: Int): AnnotatedString = styled?.get(index) ?: AnnotatedString(lineAt(index))
+}
+
+private class JsonPreview(val formatted: Result<String>, val lines: JsonPreviewLines)
 
 internal class ParsedPreviewCache {
     private data class Entry(val source: String, val blocks: List<IndexedPreviewBlock>)
@@ -388,7 +414,7 @@ internal fun TextPreviewPane(
         }
         TextFormat.JSON -> {
             val resources = context.resources
-            val jsonPreview by produceState<Triple<Result<String>, List<AnnotatedString>, Int>?>(
+            val jsonPreview by produceState<JsonPreview?>(
                 initialValue = null,
                 key1 = text,
                 key2 = colors
@@ -396,18 +422,12 @@ internal fun TextPreviewPane(
                 value = withContext(Dispatchers.Default) {
                     val formatted = JsonTools.format(text)
                     val pretty = formatted.getOrNull() ?: text
-                    val lines = pretty.split('\n')
-                    val styled = if (pretty.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) {
-                        lines.map { line -> highlightText(line, TextFormat.JSON, colors) }
-                    } else {
-                        lines.map { AnnotatedString(it) }
-                    }
-                    Triple(formatted, styled, lines.size)
+                    JsonPreview(formatted, JsonPreviewLines(pretty, colors))
                 }
             }
             val current = jsonPreview
-            LaunchedEffect(text, current?.first) {
-                val res = current?.first ?: return@LaunchedEffect
+            LaunchedEffect(text, current?.formatted) {
+                val res = current?.formatted ?: return@LaunchedEffect
                 val err = res.exceptionOrNull()
                 when {
                     err is DocumentTooLarge -> onSyntaxNotice?.invoke(
@@ -425,7 +445,7 @@ internal fun TextPreviewPane(
                 }
             }
             LaunchedEffect(current, initialBlockRestore, initialSourceLine) {
-                val lineCount = current?.third ?: return@LaunchedEffect
+                val lineCount = current?.lines?.size ?: return@LaunchedEffect
                 val restore = initialBlockRestore
                 val srcLine = initialSourceLine
                 if (restore != null) {
@@ -441,7 +461,7 @@ internal fun TextPreviewPane(
             if (current == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else {
-                val highlightedLines = current.second
+                val highlightedLines = current.lines
                 val jsonHScroll = rememberScrollState()
                 LazyColumn(
                     state = listState,
@@ -449,7 +469,8 @@ internal fun TextPreviewPane(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    itemsIndexed(highlightedLines, key = { idx, _ -> idx }) { _, line ->
+                    items(highlightedLines.size, key = { it }) { index ->
+                        val line = remember(highlightedLines, index) { highlightedLines[index] }
                         SelectionContainer {
                             Text(
                                 text = line,
@@ -598,17 +619,39 @@ internal fun parseLatexBlocksIndexed(raw: String): List<IndexedPreviewBlock> {
     return out
 }
 
-private fun parseMarkdownInline(
+// Inline spans and repeated delimiter searches run during composition.
+// Long lines remain selectable as plain text rather than doing expensive rich rendering.
+private const val MAX_MARKDOWN_INLINE_CHARS = SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT
+
+internal fun parseMarkdownInline(
     input: String,
-    colors: androidx.compose.material3.ColorScheme,
+    colors: ColorScheme,
+    onOpenUrl: (String) -> Unit
+): AnnotatedString = if (input.length > MAX_MARKDOWN_INLINE_CHARS) {
+    AnnotatedString(input)
+} else {
+    parseMarkdownInlineRich(input, colors, onOpenUrl)
+}
+
+private fun parseMarkdownInlineRich(
+    input: String,
+    colors: ColorScheme,
     onOpenUrl: (String) -> Unit
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
+    var nextBracket = -2
+    var nextParen = -2
+    var richSpans = 0
     while (i < input.length) {
+        if (richSpans >= SyntaxHighlightVisualTransformation.MAX_HIGHLIGHT_SPANS) {
+            append(input.substring(i))
+            break
+        }
         when {
             input.startsWith("**", i) -> {
                 val end = input.indexOf("**", i + 2)
                 if (end > i + 2) {
+                    richSpans++
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
                     append(input.substring(i + 2, end))
                     pop()
@@ -620,6 +663,7 @@ private fun parseMarkdownInline(
             input.startsWith("__", i) -> {
                 val end = input.indexOf("__", i + 2)
                 if (end > i + 2) {
+                    richSpans++
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
                     append(input.substring(i + 2, end))
                     pop()
@@ -631,6 +675,7 @@ private fun parseMarkdownInline(
             input.startsWith("~~", i) -> {
                 val end = input.indexOf("~~", i + 2)
                 if (end > i + 2) {
+                    richSpans++
                     pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
                     append(input.substring(i + 2, end))
                     pop()
@@ -640,15 +685,22 @@ private fun parseMarkdownInline(
                 }
             }
             input[i] == '[' -> {
-                val closeBracket = input.indexOf(']', i + 1)
+                if (nextBracket == -2 || nextBracket in 0..i) {
+                    nextBracket = input.indexOf(']', i + 1)
+                }
+                val closeBracket = nextBracket
                 if (closeBracket > i + 1 && closeBracket + 1 < input.length && input[closeBracket + 1] == '(') {
-                    val closeParen = input.indexOf(')', closeBracket + 2)
+                    if (nextParen == -2 || nextParen in 0..(closeBracket + 1)) {
+                        nextParen = input.indexOf(')', closeBracket + 2)
+                    }
+                    val closeParen = nextParen
                     if (closeParen > closeBracket + 2) {
                         val label = input.substring(i + 1, closeBracket)
                         val url = input.substring(closeBracket + 2, closeParen).trim()
                         val isWebUrl = url.startsWith("https://", ignoreCase = true) ||
                             url.startsWith("http://", ignoreCase = true)
                         if (isWebUrl) {
+                            richSpans++
                             pushLink(
                                 LinkAnnotation.Url(
                                     url = url,
@@ -664,6 +716,7 @@ private fun parseMarkdownInline(
                             append(label)
                             pop()
                         } else {
+                            richSpans++
                             pushStyle(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
                             append(label)
                             pop()
@@ -677,6 +730,7 @@ private fun parseMarkdownInline(
             input[i] == '`' -> {
                 val end = input.indexOf('`', i + 1)
                 if (end > i + 1) {
+                    richSpans++
                     pushStyle(
                         SpanStyle(
                             fontFamily = FontFamily.Monospace,
@@ -694,6 +748,7 @@ private fun parseMarkdownInline(
             input[i] == '*' -> {
                 val end = input.indexOf('*', i + 1)
                 if (end > i + 1) {
+                    richSpans++
                     pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
                     append(input.substring(i + 1, end))
                     pop()

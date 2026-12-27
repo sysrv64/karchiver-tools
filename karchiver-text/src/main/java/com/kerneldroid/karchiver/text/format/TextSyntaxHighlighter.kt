@@ -134,16 +134,17 @@ private val MD_CODE_BLOCK_RE = Regex("```[\\s\\S]*?```")
 private val MD_INLINE_CODE_RE = Regex("`[^`\\n]+`")
 private val MD_BOLD_RE = Regex("\\*\\*[^*\\n]+\\*\\*|__[^_\\n]+__")
 private val MD_ITALIC_RE = Regex("(?<!\\*)\\*[^*\\n]+\\*(?!\\*)")
-private val MD_LINK_RE = Regex("\\[[^\\]\\n]+]\\([^)\\n]+\\)")
+private val MD_LINK_RE = Regex("\\[[^\\[\\]\\n]+]\\([^)\\n]+\\)")
 private val MD_QUOTE_RE = Regex("^>.*$", RegexOption.MULTILINE)
 
 private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
+    val budget = SpanBudget()
     val blockRanges = ArrayList<IntRange>()
     MD_CODE_BLOCK_RE.findAll(raw).forEach { m ->
         val start = m.range.first
         val end = m.range.last + 1
         blockRanges.add(start until end)
-        b.addStyle(
+        if (!budget.add(b,
             SpanStyle(
                 color = colors.secondary,
                 background = colors.surfaceContainerHigh,
@@ -151,7 +152,7 @@ private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: 
             ),
             start,
             end
-        )
+        )) return
     }
     val inlineRanges = ArrayList<IntRange>()
     MD_INLINE_CODE_RE.findAll(raw).forEach { m ->
@@ -159,7 +160,7 @@ private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: 
         if (!isInsideAnyRange(start, blockRanges)) {
             val end = m.range.last + 1
             inlineRanges.add(start until end)
-            b.addStyle(
+            if (!budget.add(b,
                 SpanStyle(
                     color = colors.secondary,
                     background = colors.surfaceContainerHighest,
@@ -167,7 +168,7 @@ private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: 
                 ),
                 start,
                 end
-            )
+            )) return
         }
     }
     val codeRanges = ArrayList<IntRange>(blockRanges.size + inlineRanges.size)
@@ -176,27 +177,27 @@ private fun applyMarkdownSpans(b: AnnotatedString.Builder, raw: String, colors: 
     codeRanges.sortBy { it.first }
     MD_HEADING_RE.findAll(raw).forEach { m ->
         if (!isInsideAnyRange(m.range.first, codeRanges)) {
-            b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+            if (!budget.add(b, SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)) return
         }
     }
     MD_QUOTE_RE.findAll(raw).forEach { m ->
         if (!isInsideAnyRange(m.range.first, codeRanges)) {
-            b.addStyle(SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+            if (!budget.add(b, SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)) return
         }
     }
     MD_BOLD_RE.findAll(raw).forEach { m ->
         if (!isInsideAnyRange(m.range.first, codeRanges)) {
-            b.addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+            if (!budget.add(b, SpanStyle(fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)) return
         }
     }
     MD_ITALIC_RE.findAll(raw).forEach { m ->
         if (!isInsideAnyRange(m.range.first, codeRanges)) {
-            b.addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+            if (!budget.add(b, SpanStyle(fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)) return
         }
     }
     MD_LINK_RE.findAll(raw).forEach { m ->
         if (!isInsideAnyRange(m.range.first, codeRanges)) {
-            b.addStyle(SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)
+            if (!budget.add(b, SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)) return
         }
     }
 }
@@ -208,24 +209,25 @@ private val TEX_INLINE_MATH_RE = Regex("(?<!\\$)\\$[^$\\n]+\\$(?!\\$)")
 private val TEX_BRACE_RE = Regex("[{}]")
 
 private fun applyLatexSpans(b: AnnotatedString.Builder, raw: String, colors: ColorScheme) {
+    val budget = SpanBudget()
     TEX_DISPLAY_MATH_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.tertiary, background = colors.surfaceContainerHigh), m.range.first, m.range.last + 1)
+        if (!budget.add(b, SpanStyle(color = colors.tertiary, background = colors.surfaceContainerHigh), m.range.first, m.range.last + 1)) return
     }
     TEX_INLINE_MATH_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)
+        if (!budget.add(b, SpanStyle(color = colors.tertiary), m.range.first, m.range.last + 1)) return
     }
     TEX_COMMAND_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), m.range.first, m.range.last + 1)
+        if (!budget.add(b, SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium), m.range.first, m.range.last + 1)) return
     }
     TEX_BRACE_RE.findAll(raw).forEach { m ->
-        b.addStyle(SpanStyle(color = colors.secondary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+        if (!budget.add(b, SpanStyle(color = colors.secondary, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)) return
     }
     TEX_COMMENT_RE.findAll(raw).forEach { m ->
-        b.addStyle(
+        if (!budget.add(b,
             SpanStyle(color = colors.onSurfaceVariant, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal),
             m.range.first,
             m.range.last + 1
-        )
+        )) return
     }
 }
 
