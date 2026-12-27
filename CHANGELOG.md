@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Preview, syntax, and rendering performance
+- Bound preview and syntax rendering resource usage for large files (`PreviewResourceBoundsTest`).
+- Eliminate long-file and IME input lag in the editor and highlighter.
+- Replace the persistent JSON banner with palette-harmonized syntax status notifications; auto-hide the Valid JSON banner and restore JSON preview reading position.
+
+### UI polish and navigation
+- Stabilize folder list height during navigation in `FolderPickerDialog`.
+- Adopt expressive chip shapes, horizontal edge fades, and balanced motion scheme tokens.
+- Add edge selection autoscroll, reading position restore, and edit/preview synchronization.
+
 ### Saving and document handling
 - Keep edits made during Save or Save as…, including when navigating away from a new document. Close only when the saved snapshot still matches the editable draft.
 - Retain editor selection, destination and confirmation state across Activity recreation. Do not store the password typed in a dialog in saved Android state.

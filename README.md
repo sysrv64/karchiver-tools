@@ -4,7 +4,7 @@ Modular Android companion tools embedded in [KArchiver](https://github.com/sysrv
 
 ## Modules
 
-- **`karchiver-text`** (`com.kerneldroid.karchiver.text`): Offline Jetpack Compose (Material 3 Expressive) text editor and viewer with syntax highlighting, Markdown/JSON preview, BOM/encoding handling, search, undo/redo, and save-back hooks for files inside archives.
+- **`karchiver-text`** (`com.kerneldroid.karchiver.text`): Offline Jetpack Compose (Material 3 Expressive) text editor and viewer with bounded syntax highlighting and preview rendering, Markdown/JSON preview with harmonized status notifications, BOM/encoding handling, search/replace, edge selection autoscroll, reading position restore, undo/redo, stable folder picker navigation, and save-back hooks for files inside archives.
 
 ## Saving and editing
 
