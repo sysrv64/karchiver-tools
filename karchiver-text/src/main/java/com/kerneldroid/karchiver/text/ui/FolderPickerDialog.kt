@@ -62,16 +62,30 @@ fun KArchiverFolderPickerDialog(
     var fileName by rememberSaveable(initialFileName) { mutableStateOf(initialFileName.orEmpty()) }
     var retry by remember { mutableIntStateOf(0) }
     var dirs by remember(currentPath, retry) { mutableStateOf<List<FolderPickerItem>>(emptyList()) }
+    var retainedDirs by remember { mutableStateOf<List<FolderPickerItem>>(emptyList()) }
     var isLoading by remember(currentPath, retry) { mutableStateOf(true) }
+    var showDelayedSpinner by remember(currentPath, retry) { mutableStateOf(false) }
     var loadFailed by remember(currentPath, retry) { mutableStateOf(false) }
+
+    LaunchedEffect(currentPath, retry, isLoading) {
+        if (isLoading) {
+            kotlinx.coroutines.delay(140)
+            showDelayedSpinner = true
+        } else {
+            showDelayedSpinner = false
+        }
+    }
 
     LaunchedEffect(currentPath, retry) {
         try {
             val result = if (currentPath.isNotEmpty()) listSubfolders(currentPath) else emptyList()
             currentCoroutineContext().ensureActive()
-            dirs = result.distinctBy { it.path }
+            val distinct = result.distinctBy { it.path }
+            dirs = distinct
+            retainedDirs = distinct
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            retainedDirs = emptyList()
             loadFailed = true
         }
         isLoading = false
@@ -134,51 +148,73 @@ fun KArchiverFolderPickerDialog(
                     )
                 }
                 HorizontalDivider()
-                when {
-                    isLoading -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                // Fixed-height folder viewport prevents the floating AlertDialog window from
+                // resizing and shaking vertically whenever switching between folders.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 264.dp, max = 264.dp)
+                ) {
+                    when {
+                        loadFailed -> {
+                            Column(modifier = Modifier.padding(top = 16.dp)) {
+                                Text(
+                                    text = stringResource(R.string.kt_folder_failed),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                TextButton(onClick = { retry++ }) { Text(stringResource(R.string.kt_retry)) }
+                            }
                         }
-                    }
-                    loadFailed -> {
-                        Text(
-                            text = stringResource(R.string.kt_folder_failed),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 16.dp)
-                        )
-                        TextButton(onClick = { retry++ }) { Text(stringResource(R.string.kt_retry)) }
-                    }
-                    dirs.isEmpty() -> {
-                        Text(
-                            text = emptyLabel,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp)
-                        )
-                    }
-                    else -> {
-                        LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                            items(dirs, key = { it.path }) { dir ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { currentPath = dir.path }
-                                        .padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        isLoading && retainedDirs.isEmpty() -> {
+                            if (showDelayedSpinner) {
+                                Box(
+                                    modifier = Modifier.matchParentSize(),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        KtIcons.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                }
+                            }
+                        }
+                        !isLoading && dirs.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.matchParentSize(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = emptyLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        else -> {
+                            val shown = if (isLoading) retainedDirs else dirs
+                            LazyColumn(modifier = Modifier.matchParentSize()) {
+                                items(shown, key = { it.path }) { dir ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !isLoading) { currentPath = dir.path }
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            KtIcons.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            if (isLoading && showDelayedSpinner) {
+                                Box(
+                                    modifier = Modifier.matchParentSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                                 }
                             }
                         }
