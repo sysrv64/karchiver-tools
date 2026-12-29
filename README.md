@@ -48,3 +48,14 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 ## Integration with KArchiver
 
 `KArchiver/settings.gradle.kts` includes `:karchiver-text` from `karchiver-tools/karchiver-text` (or `../karchiver-tools/karchiver-text`). Keep dependency aliases in `gradle/libs.versions.toml` aligned with `KArchiver/gradle/libs.versions.toml`.
+
+## License
+
+The original karchiver-tools source code is licensed under the
+[GNU General Public License, version 3 only](LICENSE) (GPL-3.0-only).
+Copyright (C) 2026 kerneldroid / sysrv64 contributors.
+
+Future Rust modules will use Apache-2.0, with their own license and SPDX notices.
+
+Third-party dependencies and generated Gradle wrapper files retain their
+respective licenses and notices.
