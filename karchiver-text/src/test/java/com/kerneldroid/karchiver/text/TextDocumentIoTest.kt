@@ -329,6 +329,22 @@ class TextDocumentIoTest {
     }
 
     @Test
+    fun denseLegacyDocumentBecomesReadOnlyWithoutExposingPartialDraft() = runBlocking {
+        val backend = Backend()
+        val text = "a".repeat(3000) + "😀"
+        backend.readBytes = text.toByteArray()
+        val loaded = backend.loadDecoded(file, null).getOrThrow()
+        assertEquals(TextAccessMode.SAF_READ_ONLY, loaded.metadata.accessMode)
+        assertTrue(loaded.content.text.isEmpty())
+        assertTrue(loaded.metadata.bytes.isEmpty())
+        assertTrue(backend.readBytes.all { it == 0.toByte() })
+        checkNotNull(loaded.metadata.pages).use { reader ->
+            assertEquals(text, reader.first().text)
+        }
+        assertEquals(0, backend.writes)
+    }
+
+    @Test
     fun sizeLimitCountsBomLineExpansionAndEncodingBeforeWriting() = runBlocking {
         val exact = session(text = "a".repeat(MAX_DOCUMENT_BYTES))
         assertEquals(MAX_DOCUMENT_BYTES, encodeForSave(exact).size)

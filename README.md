@@ -6,6 +6,23 @@ Modular Android companion tools embedded in [KArchiver](https://github.com/sysrv
 
 - **`karchiver-text`** (`com.kerneldroid.karchiver.text`): Offline Jetpack Compose (Material 3 Expressive) text editor and viewer with bounded syntax highlighting and preview rendering, Markdown/JSON preview with harmonized status notifications, BOM/encoding handling, search/replace, edge selection autoscroll, reading position restore, undo/redo, stable folder picker navigation, and save-back hooks for files inside archives.
 
+## Large documents
+
+The bounded Kotlin page engine opens large ordinary files and granted URI
+documents without allocating or copying the entire file. It reads 32 KiB
+windows, preserves UTF-8 and UTF-16 character boundaries, and keeps only four
+windows in memory. Seekable whole-file descriptors support start, end and
+64-bit byte-offset jumps; pipes and provider slices use sequential reads.
+Malformed encoding is labeled, not silently written back.
+
+Large or layout-heavy documents open in a separate read-only viewer, with
+selection and current-window find. No partial document enters the editable
+session or save path. Small files retain the normal editor. The initial
+editable-byte probe is capped at 128 KiB plus one byte, and dense lines, huge
+pastes and oversized paragraph layouts are guarded independently. Archive
+entry decompression still obeys the host's existing 2 MiB safety limit;
+no archive is extracted or rewritten just to view its contents.
+
 ## Saving and editing
 
 - **Save** and **Save as…** write the snapshot captured when the operation starts. Edits made during the write remain in the editor as a newer draft.

@@ -77,4 +77,21 @@
     <string name="kt_restore_reading">Позиция чтения</string>
     <string name="kt_restore_cursor">Курсор</string>
     <string name="kt_restore_off">Выкл</string>
+    <string name="kt_large_read_only">Режим больших файлов · %1$s · Только чтение</string>
+    <string name="kt_large_opening">Открытие документа…</string>
+    <string name="kt_large_range">Байты %1$d–%2$d из %3$d</string>
+    <string name="kt_large_stream_range">Байты %1$d–%2$d · Последовательный источник</string>
+    <string name="kt_large_malformed">Некорректные байты показаны символами замены.</string>
+    <string name="kt_large_read_failed">Ошибка чтения. Откройте документ заново.</string>
+    <string name="kt_large_find">Поиск</string>
+    <string name="kt_large_find_window">Поиск в текущем фрагменте</string>
+    <string name="kt_large_no_match">В этом фрагменте нет совпадений</string>
+    <string name="kt_large_start">Начало</string>
+    <string name="kt_large_jump">Перейти</string>
+    <string name="kt_large_end">Конец</string>
+    <string name="kt_large_byte_offset">Смещение в байтах</string>
+    <string name="kt_large_previous">Назад</string>
+    <string name="kt_large_next">Далее</string>
+    <string name="kt_large_edit_limit">Изменение слишком велико для безопасного отображения. Черновик сохранён.</string>
+    <string name="kt_large_copy_window">Копировать фрагмент</string>
 </resources>

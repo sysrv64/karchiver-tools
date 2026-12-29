@@ -135,6 +135,7 @@ import com.kerneldroid.karchiver.text.R
 import com.kerneldroid.karchiver.text.api.KArchiverTextRuntime
 import com.kerneldroid.karchiver.text.api.LineEnding
 import com.kerneldroid.karchiver.text.api.MAX_DOCUMENT_BYTES
+import com.kerneldroid.karchiver.text.api.needsPagedLayout
 import com.kerneldroid.karchiver.text.api.DocumentTooLarge
 import com.kerneldroid.karchiver.text.api.TextAccessMode
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
@@ -243,6 +244,10 @@ fun KArchiverTextScreen(
     onArchiveSaved: () -> Unit = {},
     onExit: () -> Unit
 ) {
+    viewModel.pagedText?.let { paged ->
+        PagedTextScreen(paged, onExit = onExit)
+        return
+    }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resources = LocalResources.current
@@ -560,6 +565,7 @@ fun KArchiverTextScreen(
                     res = b.loadDecoded(source, passwordChars)
                     if (res.isFailure) break
                     installed = TextSessionStore.completeLoad(source.sessionKey, ticket)
+                    if (installed == null) res.getOrNull()?.metadata?.pages?.let { runCatching { it.close() } }
                     attempts++
                 } while (installed == null && attempts < LOAD_ATTEMPTS)
                 loading = false
@@ -568,6 +574,13 @@ fun KArchiverTextScreen(
                     return@launch
                 }
                 res.onSuccess { (doc, content) ->
+                    val pages = doc.pages
+                    if (pages != null) {
+                        currentSession?.let(TextSessionStore::release)
+                        ownSession(null)
+                        viewModel.openPagedText(doc.source.displayName, pages)
+                        return@launch
+                    }
                     val normalized = content.text
                     if (content.usedFallback) {
                         showNotice(resources.getString(R.string.kt_encoding_fallback, content.charset))
@@ -755,6 +768,10 @@ fun KArchiverTextScreen(
         if (s.accessMode.isReadOnly) return
         if (newValue.text.length > MAX_DOCUMENT_BYTES && newValue.text.length > s.text.length) {
             showNotice(resources.getString(R.string.kt_size_limit))
+            return
+        }
+        if (needsPagedLayout(newValue.text)) {
+            showNotice(resources.getString(R.string.kt_large_edit_limit))
             return
         }
         if (recordUndo) {
@@ -945,6 +962,10 @@ fun KArchiverTextScreen(
             try {
                 val change = withContext(Dispatchers.Default) { edit(snapshot.text) }
                 if (currentSession !== snapshot) return@launch
+                if (needsPagedLayout(change.text)) {
+                    showNotice(resources.getString(R.string.kt_large_edit_limit))
+                    return@launch
+                }
                 viewModel.lastUndoEditMillis = 0L
                 updateSessionText(change)
                 viewModel.lastUndoEditMillis = 0L

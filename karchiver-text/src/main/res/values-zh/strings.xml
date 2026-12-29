@@ -77,4 +77,21 @@
     <string name="kt_restore_reading">阅读位置</string>
     <string name="kt_restore_cursor">光标位置</string>
     <string name="kt_restore_off">关闭</string>
+    <string name="kt_large_read_only">大文件模式 · %1$s · 只读</string>
+    <string name="kt_large_opening">正在打开文档…</string>
+    <string name="kt_large_range">字节 %1$d–%2$d，共 %3$d</string>
+    <string name="kt_large_stream_range">字节 %1$d–%2$d · 顺序数据源</string>
+    <string name="kt_large_malformed">无效的编码字节显示为替换字符。</string>
+    <string name="kt_large_read_failed">读取失败，请重新打开文档。</string>
+    <string name="kt_large_find">查找</string>
+    <string name="kt_large_find_window">在当前片段查找</string>
+    <string name="kt_large_no_match">当前片段没有匹配项</string>
+    <string name="kt_large_start">开头</string>
+    <string name="kt_large_jump">跳转</string>
+    <string name="kt_large_end">末尾</string>
+    <string name="kt_large_byte_offset">字节偏移</string>
+    <string name="kt_large_previous">上一段</string>
+    <string name="kt_large_next">下一段</string>
+    <string name="kt_large_edit_limit">此编辑超出安全文本排版限制，原草稿已保留。</string>
+    <string name="kt_large_copy_window">复制片段</string>
 </resources>

@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kerneldroid.karchiver.text.api.TextDocumentSource
+import com.kerneldroid.karchiver.text.api.PagedTextEngine
 import com.kerneldroid.karchiver.text.api.TextSessionStore
 
 internal enum class PendingPasswordAction { OPEN, SAVE }
@@ -38,6 +39,13 @@ class KArchiverTextViewModel : ViewModel() {
     var sessionLoadedInVm: Boolean = false
 
     internal val retainedView = RetainedEditorView()
+    internal var pagedText by mutableStateOf<PagedTextController?>(null)
+        private set
+
+    internal fun openPagedText(name: String, engine: PagedTextEngine) {
+        pagedText?.close()
+        pagedText = PagedTextController(name.take(512), engine, viewModelScope)
+    }
 
     internal val saveOperation = TextSaveOperation(viewModelScope)
     // null = picker hidden. Otherwise remember whether a successful clean save should also exit.
@@ -79,6 +87,8 @@ class KArchiverTextViewModel : ViewModel() {
     }
 
     override fun onCleared() {
+        pagedText?.close()
+        pagedText = null
         retainedView.session?.let(TextSessionStore::release)
         initialPassword?.fill('\u0000')
         initialPassword = null

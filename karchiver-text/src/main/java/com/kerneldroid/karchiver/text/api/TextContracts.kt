@@ -93,7 +93,9 @@ data class LoadedTextDocument(
     val charsetName: String = "UTF-8",
     val lineEnding: LineEnding = LineEnding.LF,
     val bomLength: Int = 0,
-    val lastModifiedMillis: Long = 0L
+    val lastModifiedMillis: Long = 0L,
+    /** If present, bytes is empty and the read-only engine is caller-owned. */
+    val pages: PagedTextEngine? = null
 )
 
 data class DirectoryEntry(
