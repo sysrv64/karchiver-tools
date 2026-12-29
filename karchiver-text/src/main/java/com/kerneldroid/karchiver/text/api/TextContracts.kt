@@ -200,7 +200,7 @@ object TextSessionStore {
     fun get(key: String): TextEditorSession? = sessions[key]
 
     fun put(session: TextEditorSession) {
-        pruneExpiredPasswords()
+        synchronized(passwords) { pruneExpiredPasswordsLocked() }
         sessions[session.key] = session
         publish()
     }
@@ -279,20 +279,20 @@ object TextSessionStore {
         newBaseline(key)
     }
 
-    fun hasPassword(key: String): Boolean {
-        pruneExpiredPasswords()
-        return passwords.containsKey(key)
+    fun hasPassword(key: String): Boolean = synchronized(passwords) {
+        pruneExpiredPasswordsLocked()
+        passwords.containsKey(key)
     }
 
-    fun passwordCopy(key: String): CharArray? {
-        pruneExpiredPasswords()
+    fun passwordCopy(key: String): CharArray? = synchronized(passwords) {
+        pruneExpiredPasswordsLocked()
         val entry = passwords[key] ?: return null
         passwords[key] = entry.copy(updatedAtMs = System.currentTimeMillis())
-        return entry.chars.copyOf()
+        entry.chars.copyOf()
     }
 
-    fun setPassword(key: String, newChars: CharArray?) {
-        pruneExpiredPasswords()
+    fun setPassword(key: String, newChars: CharArray?) = synchronized(passwords) {
+        pruneExpiredPasswordsLocked()
         if (newChars == null) {
             passwords.remove(key)?.chars?.fill('\u0000')
         } else {
@@ -303,14 +303,16 @@ object TextSessionStore {
 
     fun remove(key: String) {
         sessions.remove(key)
-        passwords.remove(key)?.chars?.fill('\u0000')
+        synchronized(passwords) {
+            passwords.remove(key)?.chars?.fill('\u0000')
+        }
         publish()
     }
 
     fun all(): List<TextEditorSession> =
         sessions.values.sortedByDescending { it.updatedAtMillis }
 
-    private fun pruneExpiredPasswords() {
+    private fun pruneExpiredPasswordsLocked() {
         val cutoff = System.currentTimeMillis() - PASSWORD_TTL_MS
         val it = passwords.entries.iterator()
         while (it.hasNext()) {

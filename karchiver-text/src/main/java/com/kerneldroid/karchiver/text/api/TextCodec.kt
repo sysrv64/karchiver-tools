@@ -38,7 +38,11 @@ internal fun LoadedTextDocument.decodeText(charsetOverride: String? = null): Dec
     if (bytes.size > MAX_DOCUMENT_BYTES) throw DocumentTooLarge()
     val selected = charsetOverride ?: charsetName
     val charset = Charset.forName(selected)
-    val offset = bomLength.coerceIn(0, bytes.size)
+    val offset = if (charsetName.equals(selected, ignoreCase = true)) {
+        bomLength.coerceIn(0, bytes.size)
+    } else {
+        0
+    }
     val content = try {
         charset.newDecoder().decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset)).toString()
     } catch (e: CharacterCodingException) {

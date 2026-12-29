@@ -1776,7 +1776,12 @@ fun KArchiverTextScreen(
                             offset++
                         }
                         updateSessionText(fieldValue.copy(selection = TextRange(offset)))
-                        scrollToOffset(offset)
+                        if (viewModel.previewMode) {
+                            viewModel.pendingPreviewRestore = null
+                            pendingPreviewSourceLine = target - 1
+                        } else {
+                            scrollToOffset(offset)
+                        }
                         showGoToLineDialog = false
                     }
                 ) {
@@ -1846,6 +1851,13 @@ fun KArchiverTextScreen(
     }
 }
 
+private data class HighlightCacheEntry(
+    val text: String,
+    val format: TextFormat,
+    val colors: androidx.compose.material3.ColorScheme,
+    val annotated: AnnotatedString
+)
+
 @Composable
 private fun EditorCanvas(
     value: TextFieldValue,
@@ -1884,11 +1896,11 @@ private fun EditorCanvas(
     }
 
     val rawText = value.text
-    val needsHighlight = (format != TextFormat.PLAIN && rawText.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT) ||
-        searchQuery.isNotEmpty()
-    val highlightedPair by produceState<Pair<String, AnnotatedString>?>(
-        initialValue = if (needsHighlight && rawText.length <= 4_000) {
-            rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
+    val needsSyntaxHighlight = format != TextFormat.PLAIN &&
+        rawText.length <= SyntaxHighlightVisualTransformation.HIGHLIGHT_CHAR_LIMIT
+    val highlightedPair by produceState<HighlightCacheEntry?>(
+        initialValue = if (needsSyntaxHighlight && rawText.length <= 4_000) {
+            HighlightCacheEntry(rawText, format, colors, highlightText(rawText, format, colors))
         } else {
             null
         },
@@ -1896,25 +1908,25 @@ private fun EditorCanvas(
         key2 = format,
         key3 = colors
     ) {
-        if (!needsHighlight) {
+        if (!needsSyntaxHighlight) {
             this.value = null
             return@produceState
         }
         val current = this.value
-        if (current != null && current.first === rawText) return@produceState
+        if (current != null && current.text === rawText && current.format == format && current.colors == colors) {
+            return@produceState
+        }
         if (rawText.length > 4_000) {
             delay(90L)
         }
         this.value = withContext(Dispatchers.Default) {
-            rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
+            HighlightCacheEntry(rawText, format, colors, highlightText(rawText, format, colors))
         }
     }
-    // Re-run highlight on search query / case changes without blocking typing.
+    // Re-run highlight on search query / format / theme / case changes without blocking typing.
     val searchHighlighted by produceState<Pair<String, AnnotatedString>?>(
         initialValue = null,
-        key1 = rawText,
-        key2 = searchQuery,
-        key3 = searchCaseSensitive
+        keys = arrayOf(rawText, format, colors, searchQuery, searchCaseSensitive)
     ) {
         if (searchQuery.isEmpty()) {
             this.value = null
@@ -1925,7 +1937,11 @@ private fun EditorCanvas(
             rawText to highlightText(rawText, format, colors, searchQuery, searchCaseSensitive)
         }
     }
-    val activeHighlight = if (searchQuery.isNotEmpty()) searchHighlighted else highlightedPair
+    val activeHighlight: Pair<String, AnnotatedString>? = if (searchQuery.isNotEmpty()) {
+        searchHighlighted
+    } else {
+        highlightedPair?.let { it.text to it.annotated }
+    }
     val visual = remember(activeHighlight) {
         if (activeHighlight != null) {
             PrecomputedHighlightVisualTransformation(activeHighlight.first, activeHighlight.second)

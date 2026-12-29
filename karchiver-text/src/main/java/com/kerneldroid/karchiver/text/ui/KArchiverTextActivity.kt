@@ -100,8 +100,12 @@ class KArchiverTextActivity : ComponentActivity() {
         val data = intent.data ?: return null
         if (data.scheme != "content") return null
         val ownAuthority = "${packageName}.provider"
-        if (data.authority.equals(ownAuthority, ignoreCase = true)) {
-            return OwnProviderLaunchRegistry.take(data.toString())
+        if (isOwnProviderAuthority(data.authority, data.host, ownAuthority)) {
+            return if (data.authority.equals(ownAuthority, ignoreCase = true)) {
+                OwnProviderLaunchRegistry.take(data.toString())
+            } else {
+                null
+            }
         }
 
         val name = queryDisplayName(data) ?: data.lastPathSegment ?: "document.txt"
@@ -120,4 +124,16 @@ class KArchiverTextActivity : ComponentActivity() {
     private companion object {
         const val KEY_SESSION_KEY = "kt_session_key"
     }
+}
+
+internal fun isOwnProviderAuthority(
+    rawAuthority: String?,
+    host: String?,
+    ownAuthority: String
+): Boolean {
+    val withoutUser = rawAuthority?.substringAfterLast('@')
+    val withoutPort = withoutUser?.substringBefore(':')
+    return withoutUser.equals(ownAuthority, ignoreCase = true) ||
+        withoutPort.equals(ownAuthority, ignoreCase = true) ||
+        host.equals(ownAuthority, ignoreCase = true)
 }

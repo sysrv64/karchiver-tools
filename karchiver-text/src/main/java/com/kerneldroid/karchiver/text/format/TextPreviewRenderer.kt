@@ -195,7 +195,11 @@ internal fun TextPreviewPane(
                     key1 = text,
                     key2 = previewCache
                 ) {
-                    if (value == null) {
+                    val fresh = previewCache.peekMarkdown(text)
+                    if (fresh != null) {
+                        value = fresh
+                    } else {
+                        value = null
                         value = withContext(Dispatchers.Default) {
                             previewCache.getOrParseMarkdown(text)
                         }
@@ -346,7 +350,11 @@ internal fun TextPreviewPane(
                 key1 = text,
                 key2 = previewCache
             ) {
-                if (value == null) {
+                val fresh = previewCache.peekLatex(text)
+                if (fresh != null) {
+                    value = fresh
+                } else {
+                    value = null
                     value = withContext(Dispatchers.Default) {
                         previewCache.getOrParseLatex(text)
                     }
