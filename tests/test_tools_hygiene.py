@@ -126,6 +126,24 @@ class TestToolsHygiene(unittest.TestCase):
         for script in (REPO_ROOT / ".github" / "scripts").glob("*.py"):
             py_compile.compile(str(script), doraise=True)
 
+    def test_workflow_actions_are_sha_pinned(self) -> None:
+        uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
+        sha_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+        workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+        self.assertTrue(workflows, "Expected workflow files under .github/workflows/")
+        unpinned: list[str] = []
+        for wf in workflows:
+            for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+                m = uses_re.match(line)
+                if not m:
+                    continue
+                ref = m.group(1).strip("'\"")
+                if ref.startswith("./"):
+                    continue
+                if not sha_re.match(ref):
+                    unpinned.append(f"{wf.relative_to(REPO_ROOT)}:{lineno}: {ref}")
+        self.assertEqual(unpinned, [], f"Unpinned GitHub Actions found:\n" + "\n".join(unpinned))
+
 
 if __name__ == "__main__":
     unittest.main()

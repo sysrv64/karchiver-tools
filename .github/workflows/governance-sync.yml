@@ -9,6 +9,7 @@ on:
         default: false
 
 permissions:
+  contents: read
   issues: write
 
 jobs:
@@ -16,14 +17,18 @@ jobs:
     name: Sync Repository Labels
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Sync karchiver-tools labels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS="--labels --repo ${{ github.repository }}"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry-run"
+          ARGS=(--labels --repo "$REPO")
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
           fi
-          python3 .github/scripts/sync-github-governance.py $ARGS
+          python3 .github/scripts/sync-github-governance.py "${ARGS[@]}"
