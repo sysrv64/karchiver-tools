@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,7 +56,7 @@ internal fun PagedTextScreen(controller: PagedTextController, onExit: () -> Unit
     val page = controller.page
     val blocks = remember(page) { splitTextPage(page?.text.orEmpty()) }
     val list = rememberLazyListState()
-    var lastPage by rememberSaveable { mutableStateOf(-1L) }
+    var lastPage by rememberSaveable { mutableLongStateOf(-1L) }
     var jumpOpen by rememberSaveable { mutableStateOf(false) }
     var jumpText by rememberSaveable { mutableStateOf("") }
     var findOpen by rememberSaveable { mutableStateOf(false) }

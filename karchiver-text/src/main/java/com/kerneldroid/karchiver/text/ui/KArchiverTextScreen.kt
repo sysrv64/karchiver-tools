@@ -1,5 +1,6 @@
 package com.kerneldroid.karchiver.text.ui
 
+import com.kerneldroid.karchiver.text.api.closeQuietly
 import android.content.Context
 import android.os.Environment
 import androidx.activity.compose.BackHandler
@@ -73,12 +74,14 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -565,7 +568,7 @@ fun KArchiverTextScreen(
                     res = b.loadDecoded(source, passwordChars)
                     if (res.isFailure) break
                     installed = TextSessionStore.completeLoad(source.sessionKey, ticket)
-                    if (installed == null) res.getOrNull()?.metadata?.pages?.let { runCatching { it.close() } }
+                    if (installed == null) res.getOrNull()?.metadata?.pages?.closeQuietly()
                     attempts++
                 } while (installed == null && attempts < LOAD_ATTEMPTS)
                 loading = false
@@ -1499,7 +1502,7 @@ fun KArchiverTextScreen(
     }
 
     if (showToolsSheet && session != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
         val linesCount = remember(fieldValue.text) { fieldValue.text.count { it == '\n' } + 1 }
         // Count Unicode code points, not UTF-16 storage units (e.g. one emoji ≠ two).
         val charsCount = remember(fieldValue.text) { fieldValue.text.codePointCount(0, fieldValue.text.length) }
@@ -1695,14 +1698,14 @@ fun KArchiverTextScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("${stringResource(R.string.kt_font_size)}: ${fontSizeSp.roundToInt()}sp", style = MaterialTheme.typography.labelLarge)
+                        val sliderState = remember { SliderState(value = fontSizeSp, steps = 10, trackRange = 11f..22f) }
                         Slider(
-                            value = fontSizeSp,
+                            state = sliderState,
                             onValueChange = {
+                                sliderState.value = it
                                 fontSizeSp = it
                                 prefs.edit { putFloat(PREF_FONT_SIZE, it) }
-                            },
-                            valueRange = 11f..22f,
-                            steps = 10
+                            }
                         )
                     }
                 }
@@ -1879,6 +1882,8 @@ private data class HighlightCacheEntry(
     val annotated: AnnotatedString
 )
 
+// Retain TextFieldValue for IME composition, selection and undo coordination.
+@Suppress("DEPRECATION")
 @Composable
 private fun EditorCanvas(
     value: TextFieldValue,
@@ -2168,7 +2173,11 @@ private fun EditorCanvas(
                 indication = null,
                 interactionSource = emptyAreaInteraction
             ) {
-                runCatching { editorFocusRequester.requestFocus() }
+                try {
+                    editorFocusRequester.requestFocus()
+                } catch (_: IllegalStateException) {
+                    // The editor may have left composition before the tap was delivered.
+                }
             }
     ) {
         Row(
@@ -2459,6 +2468,8 @@ private fun FindReplaceBar(
     }
 }
 
+// Keep the controlled value field synchronized with the shared find/replace state.
+@Suppress("DEPRECATION")
 @Composable
 private fun SearchTextField(
     value: String,

@@ -22,6 +22,15 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 const val TEXT_EDITOR_BYTE_BUDGET = 128 * 1024
 const val TEXT_PAGE_BYTES = 32 * 1024
 
+/** Used during cancellation and handoff so a close failure cannot replace the original result. */
+internal fun Closeable.closeQuietly() {
+    try {
+        close()
+    } catch (_: IOException) {
+        // The caller no longer owns a usable stream.
+    }
+}
+
 data class TextInputPayload(val bytes: ByteArray, val pages: PagedTextEngine? = null)
 
 data class TextPage(
@@ -169,7 +178,7 @@ class PagedTextEngine private constructor(
                 return PagedTextEngine(combined, null, declaredSize?.takeIf { it >= prefix.size }, encoding, bom, owned)
             } catch (e: Throwable) {
                 owned?.fill(0)
-                runCatching { input.close() }
+                input.closeQuietly()
                 throw e
             }
         }
@@ -243,12 +252,12 @@ suspend fun readTextForEditorCancellable(
     val pending = AtomicReference<TextInputPayload?>()
     fun discard() {
         pending.getAndSet(null)?.let {
-            it.pages?.let { reader -> runCatching { reader.close() } }
+            it.pages?.closeQuietly()
             it.bytes.fill(0)
         }
     }
     continuation.invokeOnCancellation {
-        runCatching { input.close() }
+        input.closeQuietly()
         discard()
     }
     try {

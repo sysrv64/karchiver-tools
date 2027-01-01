@@ -1,5 +1,6 @@
 package com.kerneldroid.karchiver.text.ui
 
+import com.kerneldroid.karchiver.text.api.closeQuietly
 import com.kerneldroid.karchiver.text.api.DecodedText
 import com.kerneldroid.karchiver.text.api.DocumentTooLarge
 import com.kerneldroid.karchiver.text.api.LoadedTextDocument
@@ -64,7 +65,7 @@ internal suspend fun TextDocumentBackend.loadDecoded(
             Result.success(result)
         } finally {
             doc.bytes.fill(0)
-            if (!transferred) pages?.let { runCatching { it.close() } }
+            if (!transferred) pages?.closeQuietly()
         }
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()

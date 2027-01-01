@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -183,7 +184,15 @@ internal fun TextPreviewPane(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val openUrlSafely: (String) -> Unit = remember(uriHandler) {
-        { url -> runCatching { uriHandler.openUri(url) } }
+        { url ->
+            try {
+                uriHandler.openUri(url)
+            } catch (_: IllegalArgumentException) {
+                // No installed activity can handle this link.
+            } catch (_: SecurityException) {
+                // The selected handler is inaccessible to this app.
+            }
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -421,7 +430,7 @@ internal fun TextPreviewPane(
             }
         }
         TextFormat.JSON -> {
-            val resources = context.resources
+            val resources = LocalResources.current
             val jsonPreview by produceState<JsonPreview?>(
                 initialValue = null,
                 key1 = text,
@@ -434,7 +443,7 @@ internal fun TextPreviewPane(
                 }
             }
             val current = jsonPreview
-            LaunchedEffect(text, current?.formatted) {
+            LaunchedEffect(text, current?.formatted, resources.configuration) {
                 val res = current?.formatted ?: return@LaunchedEffect
                 val err = res.exceptionOrNull()
                 when {

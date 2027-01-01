@@ -1,5 +1,6 @@
 package com.kerneldroid.karchiver.text.ui
 
+import com.kerneldroid.karchiver.text.api.closeQuietly
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -84,7 +85,7 @@ internal class PagedTextController(
             } catch (_: Exception) {
                 // Never publish partial bytes or retry a pipe from an uncertain offset.
                 failed = true
-                runCatching { engine.close() }
+                engine.closeQuietly()
             } finally {
                 busy = false
             }
@@ -93,7 +94,7 @@ internal class PagedTextController(
 
     fun close() {
         job?.cancel()
-        runCatching { engine.close() }
+        engine.closeQuietly()
         history.clear()
         index = -1
         page = null

@@ -32,6 +32,9 @@ fun detectTextFormat(fileName: String): TextFormat {
  * Zero-work VisualTransformation that applies a background-computed [AnnotatedString]
  * whenever its text matches the live editor buffer, keeping the UI thread free of regexes.
  */
+// The public transformation is retained for callers using TextFieldValue, which
+// preserves the editor IME composition and selection contract.
+@Suppress("DEPRECATION")
 class PrecomputedHighlightVisualTransformation(
     private val highlightedRaw: String?,
     private val highlighted: AnnotatedString?
@@ -58,6 +61,8 @@ class PrecomputedHighlightVisualTransformation(
     }
 }
 
+// The existing public API also supports clients with the value-based text field.
+@Suppress("DEPRECATION")
 class SyntaxHighlightVisualTransformation(
     private val format: TextFormat,
     private val colors: ColorScheme,
