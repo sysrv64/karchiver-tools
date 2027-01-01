@@ -170,21 +170,21 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val TopCornerRadius = 32.dp
-private val WideScreenThreshold = 840.dp
-private val WideContentMaxWidth = 840.dp
+internal val TopCornerRadius = 32.dp
+internal val WideScreenThreshold = 840.dp
+internal val WideContentMaxWidth = 840.dp
 private const val BAR_TINT_MILLIS = 600
 private const val MAX_UNDO_STEPS = 200
 private const val MAX_UNDO_DELTA_CHARS = 2_000_000
 private const val UNDO_COALESCE_WINDOW_MS = 800L
 private const val LOAD_ATTEMPTS = 20
 private const val LOAD_RETRY_DELAY_MS = 250L
-private const val PREFS_NAME = "karchiver_text_prefs"
-private const val PREF_LINE_NUMBERS = "show_line_numbers"
-private const val PREF_WORD_WRAP = "word_wrap"
+internal const val PREFS_NAME = "karchiver_text_prefs"
+internal const val PREF_LINE_NUMBERS = "show_line_numbers"
+internal const val PREF_WORD_WRAP = "word_wrap"
 private const val PREF_SYMBOL_BAR = "show_symbol_bar"
-private const val PREF_MONOSPACE = "monospace"
-private const val PREF_FONT_SIZE = "font_size_sp"
+internal const val PREF_MONOSPACE = "monospace"
+internal const val PREF_FONT_SIZE = "font_size_sp"
 
 // Older archive backends signal a password request in an exception message.
 // Never infer one from a local/URI path or from a failed "Save as" export.
@@ -1882,6 +1882,20 @@ private data class HighlightCacheEntry(
     val annotated: AnnotatedString
 )
 
+@Composable
+internal fun documentTextStyle(monospace: Boolean, fontSizeSp: Float): androidx.compose.ui.text.TextStyle {
+    val colors = MaterialTheme.colorScheme
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    return remember(bodyMedium, monospace, fontSizeSp, colors.onSurface) {
+        bodyMedium.copy(
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.45f).sp,
+            color = colors.onSurface
+        )
+    }
+}
+
 // Retain TextFieldValue for IME composition, selection and undo coordination.
 @Suppress("DEPRECATION")
 @Composable
@@ -1905,15 +1919,7 @@ private fun EditorCanvas(
     onTextLayout: (TextLayoutResult) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val bodyMedium = MaterialTheme.typography.bodyMedium
-    val textStyle = remember(bodyMedium, monospace, fontSizeSp, colors.onSurface) {
-        bodyMedium.copy(
-            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.45f).sp,
-            color = colors.onSurface
-        )
-    }
+    val textStyle = documentTextStyle(monospace, fontSizeSp)
     val gutterStyle = remember(textStyle, colors.onSurfaceVariant) {
         textStyle.copy(
             fontFamily = FontFamily.Monospace,
@@ -2355,7 +2361,7 @@ private fun LineNumberGutterCanvas(
 }
 
 @Composable
-private fun FindReplaceBar(
+internal fun FindReplaceBar(
     query: String,
     onQueryChange: (String) -> Unit,
     replaceQuery: String,
@@ -2371,11 +2377,12 @@ private fun FindReplaceBar(
     onReplaceOne: () -> Unit,
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
-    readOnly: Boolean
+    readOnly: Boolean,
+    hint: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val animated = LocalTextAppearance.current.microAnimations
-    val findHint = stringResource(R.string.kt_find_hint)
+    val findHint = hint ?: stringResource(R.string.kt_find_hint)
     val caseHint = stringResource(R.string.kt_case_sensitive)
     val replaceHint = stringResource(R.string.kt_show_replace)
     val controls: @Composable () -> Unit = {
@@ -2524,7 +2531,7 @@ private fun SearchTextField(
 }
 
 @Composable
-private fun ToolSwitchRow(
+internal fun ToolSwitchRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit

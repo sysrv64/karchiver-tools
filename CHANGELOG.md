@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Preview, syntax, and rendering performance
+- Unify large-file reading with the main editor UI (header, animated search bar, line-number gutter, scrollbar, rounded sheet, tools sheet and jump dialog) backed by a bounded 4-window streaming engine with automatic bidirectional loading, UTF-16 odd-length reverse paging, and exact line-number restoration at start.
 - Bound preview and syntax rendering resource usage for large files (`PreviewResourceBoundsTest`).
 - Eliminate long-file and IME input lag in the editor and highlighter.
 - Replace the persistent JSON banner with palette-harmonized syntax status notifications; auto-hide the Valid JSON banner and restore JSON preview reading position.

@@ -15,8 +15,11 @@ windows in memory. Seekable whole-file descriptors support start, end and
 64-bit byte-offset jumps; pipes and provider slices use sequential reads.
 Malformed encoding is labeled, not silently written back.
 
-Large or layout-heavy documents open in a separate read-only viewer, with
-selection and current-window find. No partial document enters the editable
+Large or layout-heavy documents open in the same unified editor interface
+(read-only, with line numbers, wrapping, font settings, search bar and tools
+sheet) backed by a bounded 4-window streaming viewer with selection and
+current-window find. Scrolling automatically loads adjacent windows and keeps
+at most 128 KiB decoded in memory. No partial document enters the editable
 session or save path. Small files retain the normal editor. The initial
 editable-byte probe is capped at 128 KiB plus one byte, and dense lines, huge
 pastes and oversized paragraph layouts are guarded independently. Archive

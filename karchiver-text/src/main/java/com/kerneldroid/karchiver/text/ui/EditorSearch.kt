@@ -28,6 +28,18 @@ internal class EditorSearch private constructor(
         }
     }
 
+    /** Visit only hits intersecting a visible layout, including one that starts
+     * in the preceding row. Dense logs never allocate a range per file hit. */
+    fun visit(start: Int, end: Int, draw: (Int, Int) -> Unit) {
+        val length = input.query.length
+        if (length == 0) return
+        var i = positions.nextSetBit((start - length + 1).coerceAtLeast(0))
+        while (i in 0 until end) {
+            draw(i, i + length)
+            i = positions.nextSetBit(i + length)
+        }
+    }
+
     fun rank(start: Int, end: Int): Int {
         if (end - start != input.query.length || start < 0 || !positions[start]) return -1
         return positions.get(0, start).cardinality()

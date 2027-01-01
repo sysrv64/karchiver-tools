@@ -86,13 +86,10 @@
     <string name="kt_large_read_failed">Reading failed. Reopen the document to continue.</string>
     <string name="kt_large_find">Find</string>
     <string name="kt_large_find_window">Find in current window</string>
-    <string name="kt_large_no_match">No match in this window</string>
     <string name="kt_large_start">Start</string>
     <string name="kt_large_jump">Jump</string>
     <string name="kt_large_end">End</string>
     <string name="kt_large_byte_offset">Byte offset</string>
-    <string name="kt_large_previous">Previous</string>
-    <string name="kt_large_next">Next</string>
     <string name="kt_large_edit_limit">This edit is too large for safe text layout. The original draft was kept.</string>
     <string name="kt_large_copy_window">Copy window</string>
 </resources>

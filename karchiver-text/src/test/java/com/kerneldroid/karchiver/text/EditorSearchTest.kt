@@ -80,4 +80,27 @@ class EditorSearchTest {
             assertEquals(number, found.count)
         }
     }
+
+    @Test fun visitReturnsOnlyHitsIntersectingRangeIncludingStraddlingMatch() = runBlocking {
+        val found = EditorSearch.find(SearchInput("012needle90needle234", "needle", true))
+        val hits = ArrayList<Pair<Int, Int>>()
+        // Starts inside the first "needle" (3..9) and ends before the second (11..17).
+        found.visit(5, 11) { s, e -> hits.add(s to e) }
+        assertEquals(listOf(3 to 9), hits)
+
+        hits.clear()
+        // Touches start of second match exactly at exclusive end (11) -> excluded.
+        found.visit(9, 11) { s, e -> hits.add(s to e) }
+        assertTrue(hits.isEmpty())
+
+        hits.clear()
+        // Covers both matches.
+        found.visit(0, 20) { s, e -> hits.add(s to e) }
+        assertEquals(listOf(3 to 9, 11 to 17), hits)
+
+        hits.clear()
+        // Empty query never invokes callback.
+        EditorSearch.find(SearchInput("abc", "", true)).visit(0, 3) { s, e -> hits.add(s to e) }
+        assertTrue(hits.isEmpty())
+    }
 }

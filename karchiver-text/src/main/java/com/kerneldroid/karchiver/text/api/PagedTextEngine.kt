@@ -65,7 +65,22 @@ class PagedTextEngine private constructor(
     fun first(): TextPage = read(firstOffset)
 
     /** A seek aligns past a partial Unicode character; sequential reads never skip one. */
-    fun read(offset: Long): TextPage {
+    fun read(offset: Long): TextPage = readWindow(offset, null)
+
+    /** A prior window must end exactly at the retained boundary, even when
+     * aligning its start skipped part of a UTF-8 character or UTF-16 pair. */
+    internal fun before(boundary: Long): TextPage {
+        require(canSeek && boundary > firstOffset && boundary <= checkNotNull(size))
+        var offset = (boundary - TEXT_PAGE_BYTES).coerceAtLeast(firstOffset)
+        if ((charset == Charsets.UTF_16LE || charset == Charsets.UTF_16BE) &&
+            (offset - firstOffset) % 2L != 0L && offset < boundary
+        ) {
+            offset++
+        }
+        return readWindow(offset, boundary)
+    }
+
+    private fun readWindow(offset: Long, stop: Long?): TextPage {
         check(!closed.get()) { "Document closed" }
         require(offset >= firstOffset && (size == null || offset <= size)) { "Invalid document offset" }
         var start = offset
@@ -93,7 +108,7 @@ class PagedTextEngine private constructor(
         val source = if (canSeek) input else stream
         val buffer = ByteArray(TEXT_PAGE_BYTES + 4)
         try {
-            val maximum = size?.let { (it - start).coerceIn(0L, TEXT_PAGE_BYTES.toLong()).toInt() }
+            val maximum = (stop ?: size)?.let { (it - start).coerceIn(0L, TEXT_PAGE_BYTES.toLong()).toInt() }
                 ?: TEXT_PAGE_BYTES
             var count = 0
             while (count < maximum) {
@@ -120,10 +135,10 @@ class PagedTextEngine private constructor(
                     from = 2
                 }
             }
-            var end = if (more) completePrefix(buffer, count, charset) else count
+            var end = if (more && stop == null) completePrefix(buffer, count, charset) else count
             if (end < from) end = from
             // Prefer keeping CRLF together; never split a surrogate pair.
-            if (more && end > from) {
+            if (more && stop == null && end > from) {
                 val wide = charset == Charsets.UTF_16LE || charset == Charsets.UTF_16BE
                 if (wide && end - from >= 2 && codeUnit(buffer, end - 2, charset) == 13) end -= 2
                 else if (!wide && buffer[end - 1] == 13.toByte()) end--

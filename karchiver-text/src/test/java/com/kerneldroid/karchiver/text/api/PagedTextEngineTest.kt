@@ -206,4 +206,53 @@ class PagedTextEngineTest {
         reader.close()
         assertThrows(IllegalStateException::class.java) { reader.first() }
     }
+
+    @Test fun beforeReconstructsContiguouslyBackToFirstOffset() {
+        for (prefix in TEXT_PAGE_BYTES - 5..TEXT_PAGE_BYTES + 1) {
+            val text = "a".repeat(prefix) + "😀\r\nЖé尾\n" + "b".repeat(TEXT_PAGE_BYTES + 17)
+            for (encoding in listOf(Charsets.UTF_8, Charsets.UTF_16LE, Charsets.UTF_16BE)) {
+                val bom = when (encoding) {
+                    Charsets.UTF_16LE -> byteArrayOf(-1, -2)
+                    Charsets.UTF_16BE -> byteArrayOf(-2, -1)
+                    else -> byteArrayOf(-17, -69, -65)
+                }
+                val bytes = bom + text.toByteArray(encoding)
+                PagedTextEngine.fromBytes(bytes).use { engine ->
+                    val pages = ArrayDeque<TextPage>()
+                    var boundary = checkNotNull(engine.size)
+                    while (boundary > engine.firstOffset) {
+                        val page = engine.before(boundary)
+                        assertEquals(boundary, page.endExclusive)
+                        assertTrue(page.start < boundary)
+                        pages.addFirst(page)
+                        boundary = page.start
+                    }
+                    assertEquals(engine.firstOffset, pages.first().start)
+                    for (i in 0 until pages.size - 1) {
+                        assertEquals(pages[i].endExclusive, pages[i + 1].start)
+                    }
+                    assertEquals(text.replace("\r\n", "\n"), pages.joinToString("") { it.text })
+                }
+            }
+        }
+    }
+
+    @Test fun beforeHandlesOddLengthUtf16File() {
+        val body = "x".repeat(TEXT_PAGE_BYTES / 2 + 5)
+        val bom = byteArrayOf(-2, -1) // UTF-16BE
+        val bytes = bom + body.toByteArray(Charsets.UTF_16BE) + byteArrayOf(0x00)
+        PagedTextEngine.fromBytes(bytes).use { engine ->
+            val size = checkNotNull(engine.size)
+            assertEquals(1L, (size - engine.firstOffset) % 2L)
+            val tail = engine.before(size)
+            assertEquals(size, tail.endExclusive)
+            assertEquals(0L, (tail.start - engine.firstOffset) % 2L)
+            assertTrue(tail.malformed)
+            val head = engine.before(tail.start)
+            assertEquals(engine.firstOffset, head.start)
+            assertEquals(tail.start, head.endExclusive)
+            assertFalse(head.malformed)
+            assertTrue((head.text + tail.text).startsWith(body))
+        }
+    }
 }

@@ -85,13 +85,10 @@
     <string name="kt_large_read_failed">Ошибка чтения. Откройте документ заново.</string>
     <string name="kt_large_find">Поиск</string>
     <string name="kt_large_find_window">Поиск в текущем фрагменте</string>
-    <string name="kt_large_no_match">В этом фрагменте нет совпадений</string>
     <string name="kt_large_start">Начало</string>
     <string name="kt_large_jump">Перейти</string>
     <string name="kt_large_end">Конец</string>
     <string name="kt_large_byte_offset">Смещение в байтах</string>
-    <string name="kt_large_previous">Назад</string>
-    <string name="kt_large_next">Далее</string>
     <string name="kt_large_edit_limit">Изменение слишком велико для безопасного отображения. Черновик сохранён.</string>
     <string name="kt_large_copy_window">Копировать фрагмент</string>
 </resources>
