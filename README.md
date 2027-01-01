@@ -28,6 +28,7 @@ no archive is extracted or rewritten just to view its contents.
 - **Save** and **Save as…** write the snapshot captured when the operation starts. Edits made during the write remain in the editor as a newer draft.
 - **Save & close** closes only when that snapshot still matches the editable contents. Moving the cursor alone does not count as an edit.
 - If another window has saved or reloaded the document, the older window cannot overwrite it. Use **Save as…** to keep your draft before reloading.
+- **Save as…** refuses to replace the archive containing the open member, including through a path alias. Choose a separate destination for the exported file.
 - Android grants access to external documents. If a provider allows reading but not writing, use **Save as…** to create a copy. Saving back into an archive also depends on the host KArchiver app and the archive format.
 - The editor follows the caret when the viewport shrinks and scrolls while selection handles move. Holding a handle still at an edge does not continuously scroll.
 
@@ -55,7 +56,8 @@ The original karchiver-tools source code is licensed under the
 [GNU General Public License, version 3 only](LICENSE) (GPL-3.0-only).
 Copyright (C) 2026 kerneldroid / sysrv64 contributors.
 
-Future Rust modules will use Apache-2.0, with their own license and SPDX notices.
+The debug and release AARs include the license in
+`assets/licenses/karchiver-tools-GPL-3.0-only.txt`.
 
 Third-party dependencies and generated Gradle wrapper files retain their
 respective licenses and notices.

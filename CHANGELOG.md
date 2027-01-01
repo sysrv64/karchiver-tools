@@ -12,7 +12,12 @@
 - Adopt expressive chip shapes, horizontal edge fades, and balanced motion scheme tokens.
 - Add edge selection autoscroll, reading position restore, and edit/preview synchronization.
 
+### Distribution
+- Include the GPL-3.0-only license in debug and release AARs.
+
 ### Saving and document handling
+- Separate archive sessions when file or entry names contain the session key delimiter.
+- Prevent Save as… from overwriting the source archive with exported text.
 - Keep edits made during Save or Save as…, including when navigating away from a new document. Close only when the saved snapshot still matches the editable draft.
 - Retain editor selection, destination and confirmation state across Activity recreation. Do not store the password typed in a dialog in saved Android state.
 - Reject stale saves, conflicting writes to the same archive in one process, and overwrites that changed after confirmation. Preserve the draft on conflicts.
