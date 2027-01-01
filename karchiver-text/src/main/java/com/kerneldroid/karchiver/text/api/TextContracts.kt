@@ -66,7 +66,14 @@ sealed interface TextDocumentSource {
         val editable: Boolean,
         val isEncrypted: Boolean
     ) : TextDocumentSource {
-        override val sessionKey: String get() = "archive:$archivePath::$entryPath"
+        // Preserve ordinary reading positions. A delimiter in either name
+        // must never alias another member's draft or cached credentials.
+        override val sessionKey: String get() =
+            if ("::" in archivePath || "::" in entryPath || archivePath.endsWith(':') || entryPath.startsWith(':')) {
+                "archive-v2:${archivePath.length}:$archivePath$entryPath"
+            } else {
+                "archive:$archivePath::$entryPath"
+            }
         override val displayName: String get() = entryPath.substringAfterLast('/')
     }
 

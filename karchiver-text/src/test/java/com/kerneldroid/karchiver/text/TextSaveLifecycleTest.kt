@@ -10,7 +10,10 @@ import com.kerneldroid.karchiver.text.api.TextEditorSession
 import com.kerneldroid.karchiver.text.api.TextFormat
 import com.kerneldroid.karchiver.text.api.TextSessionStore
 import com.kerneldroid.karchiver.text.ui.RetainedEditorView
+import com.kerneldroid.karchiver.text.ui.SaveAsRequest
+import com.kerneldroid.karchiver.text.ui.SaveConflict
 import com.kerneldroid.karchiver.text.ui.TextSaveOperation
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -229,6 +232,46 @@ class TextSaveLifecycleTest {
         val done = awaitOutcome(op)
         assertTrue(done.result.isSuccess)
         assertArrayEquals("secret edit".toByteArray(), backend.bytes)
+    }
+
+    @Test
+    fun archiveMemberKeysCannotShareCredentialsAcrossDelimiterBoundaries() {
+        val plain = TextDocumentSource.ArchiveEntry("/a.zip", "notes.txt", true, true)
+        assertEquals("archive:/a.zip::notes.txt", plain.sessionKey)
+        val a = plain.copy(entryPath = "b.zip::notes.txt")
+        val b = plain.copy(archivePath = "/a.zip::b.zip")
+        val c = plain.copy(archivePath = "/a.zip:")
+        val d = plain.copy(entryPath = ":notes.txt")
+        assertEquals(4, setOf(a.sessionKey, b.sessionKey, c.sessionKey, d.sessionKey).size)
+        try {
+            TextSessionStore.setPassword(a.sessionKey, "synthetic".toCharArray())
+            assertNull(TextSessionStore.passwordCopy(b.sessionKey))
+        } finally {
+            TextSessionStore.setPassword(a.sessionKey, null)
+        }
+    }
+
+    @Test
+    fun saveAsCannotReplaceSourceArchiveEvenAfterOverwriteConfirmation() {
+        val directory = Files.createTempDirectory("archive-save-as")
+        try {
+            val path = Files.write(directory.resolve("source.zip"), byteArrayOf(1, 2))
+            Files.createLink(directory.resolve("alias.zip"), path)
+            val archive = TextDocumentSource.ArchiveEntry(path.toString(), "x.txt", true, true)
+            val view = session("draft", TextSessionStore.newBaseline(key)).copy(source = archive)
+            for (name in listOf(" source.zip ", "alias.zip")) {
+                val op = TextSaveOperation(scope)
+                val bytes = view.text.toByteArray()
+                val password = "synthetic".toCharArray()
+                val request = SaveAsRequest(directory.resolve(".").toString(), name, false, overwrite = true)
+                assertTrue(op.start(SyntheticBackend("base"), view, bytes, password, saveAs = request))
+                assertTrue(awaitOutcome(op).result.exceptionOrNull() is SaveConflict)
+                assertTrue(bytes.all { it == 0.toByte() })
+                assertTrue(password.all { it.code == 0 })
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 
     @Test

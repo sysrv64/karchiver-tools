@@ -94,7 +94,16 @@ internal class TextSaveOperation(private val scope: CoroutineScope) {
                 try {
                     val target = if (saveAs == null) session.source else {
                         val path = withContext(Dispatchers.IO) {
-                            File(saveAs.directory, saveAs.fileName.trim()).canonicalPath
+                            val target = File(saveAs.directory, saveAs.fileName.trim()).canonicalFile
+                            val entry = session.source as? TextDocumentSource.ArchiveEntry
+                            if (entry != null) {
+                                val archive = File(entry.archivePath).canonicalFile
+                                if (target == archive || (target.exists() && archive.exists() &&
+                                        java.nio.file.Files.isSameFile(target.toPath(), archive.toPath()))) {
+                                    throw SaveConflict()
+                                }
+                            }
+                            target.path
                         }
                         val local = TextDocumentSource.LocalFile(path, TextAccessMode.LOCAL_WRITABLE)
                         if (local.sessionKey != session.source.sessionKey) claimKey = local.sessionKey
